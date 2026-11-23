@@ -2079,3 +2079,14 @@ static-analysis commits:
   `tools/codeql_analysis.sh`, and fresh CodeQL re-scan clean (401 findings).
   Note: `/opt/wmaker` was intentionally not overwritten (outside workspace;
   `make install` / `build_and_install.sh` left to the user).
+
+## 172. Live Session Diagnostics: Telegram Post-Update & Menu Grab Analysis (2026-11-23)
+
+- **Context**: Investigated live running environment where Telegram Desktop updated in-place and became invisible while clicks were blocked across workspaces.
+- **Root Cause Identified**:
+  - Telegram Desktop (PID 86694) restarted into background/tray mode via native SNI (`StatusNotifierItem`), leaving its main client window `0x2e00011` unmapped (`IsUnMapped`).
+  - Window Maker's "Windows" list menu (`0x400428`, $462\times 211$) was positioned at $X=1863, Y=694$ against a 1920-wide display, leaving 405 pixels off-screen to the right.
+  - Active pointer grab (`XGrabPointer`) and keyboard grab (`XGrabKeyboard`) remained held on the menu, routing all mouse clicks away from normal targets.
+- **Diagnostic Tool**:
+  - Generated [collect_debug_info.sh](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/collect_debug_info.sh) to capture thread backtraces (`gdb`), kernel stack traces (`/proc/$PID/stack`), and X11 window hierarchy to `/tmp/wmaker_debug_dump.txt` when executed as root, and configured `kernel.yama.ptrace_scope = 0` to enable subsequent non-root debugger attachment.
+
