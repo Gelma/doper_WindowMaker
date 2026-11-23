@@ -2085,8 +2085,10 @@ static-analysis commits:
 - **Context**: Investigated live running environment where Telegram Desktop updated in-place and became invisible while clicks were blocked across workspaces.
 - **Root Cause Identified**:
   - Telegram Desktop (PID 86694) restarted into background/tray mode via native SNI (`StatusNotifierItem`), leaving its main client window `0x2e00011` unmapped (`IsUnMapped`).
-  - Window Maker's "Windows" list menu (`0x400428`, $462\times 211$) was positioned at $X=1863, Y=694$ against a 1920-wide display, leaving 405 pixels off-screen to the right.
-  - Active pointer grab (`XGrabPointer`) and keyboard grab (`XGrabKeyboard`) remained held on the menu, routing all mouse clicks away from normal targets.
+  - Window Maker's "Windows" list menu (`0x400428`, $462\times 211$) was positioned at $X=1863, Y=694$ against a 1920-wide display, leaving 405 pixels off-screen to the right in pinned state (`buttoned = 1`).
+  - Active pointer grab (`XGrabPointer`) and keyboard grab (`XGrabKeyboard`) remained held on the menu during modal interaction, routing all mouse clicks away from normal targets.
+  - **Cross-Workspace Activation Suppression**: When activating Telegram from the tray while on workspace 3 or 5, Telegram mapped client `0x2e00013` to workspace 0 and sent `_NET_ACTIVE_WINDOW`. Window Maker's EWMH handler (`src/wmspec.c`, lines 1803-1808) intentionally suppresses focus-stealing across workspaces (`focus_across_wksp` flag check), leaving windows on inactive workspaces unmapped. Switching to workspace 0 immediately remaps the window via `wWorkspaceForceChange()`.
 - **Diagnostic Tool**:
   - Generated [collect_debug_info.sh](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/collect_debug_info.sh) to capture thread backtraces (`gdb`), kernel stack traces (`/proc/$PID/stack`), and X11 window hierarchy to `/tmp/wmaker_debug_dump.txt` when executed as root, and configured `kernel.yama.ptrace_scope = 0` to enable subsequent non-root debugger attachment.
+
 
