@@ -2098,4 +2098,24 @@ static-analysis commits:
 - **Diagnostic Tool**:
   - Generated [collect_debug_info.sh](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/collect_debug_info.sh) to capture thread backtraces (`gdb`), kernel stack traces (`/proc/$PID/stack`), and X11 window hierarchy to `/tmp/wmaker_debug_dump.txt` when executed as root, and configured `kernel.yama.ptrace_scope = 0` to enable subsequent non-root debugger attachment.
 
+## 173. Live Session Diagnostics: Modesetting Anti-Tearing, Vulkan DRI3 Resolution & XDG Desktop Portal Fallback (2026-11-25)
+
+- **Context**: The user applied an anti-tearing configuration to X11 by modifying `/usr/share/X11/xorg.conf.d/20-intel-gelma.conf` (switching driver to `modesetting` with `glamor` and `TearFree "true"`). Following this change, Telegram Desktop reported D-Bus portal timeouts (`org.freedesktop.DBus.Error.NoReply` on `org.freedesktop.portal.Settings.ReadAll`, `FileChooser`, etc.) and, when launched with prior environment variables, failed to create a Vulkan instance (`Failed to create Vulkan instance: -9`).
+- **Root Cause Analysis**:
+  - **Vulkan DRI3 Resolution**:
+    - The switch to `modesetting` with `glamor` on Xorg enabled native DRI3 direct rendering for the Intel UHD Graphics 620 GPU (`vulkaninfo` confirms `VK_KHR_xcb_surface` and `VK_KHR_xlib_surface` presentation queues are fully functional).
+    - The previous workaround `VK_DRIVER_FILES=/dev/null` was intentionally instructing the Vulkan loader to find no drivers, which now caused `vkCreateInstance()` to return error code `-9` (`VK_ERROR_INCOMPATIBLE_DRIVER`).
+    - With native DRI3 enabled on `modesetting`, the Vulkan presentation barrier no longer exists.
+  - **XDG Desktop Portal D-Bus Timeouts**:
+    - GDM exported `XDG_CURRENT_DESKTOP=ubuntu:GNOME` into the user systemd session.
+    - When `xdg-desktop-portal` was activated by Qt applications via D-Bus, it read `/usr/share/xdg-desktop-portal/gnome-portals.conf` (`default=gnome;gtk;`) and spawned `xdg-desktop-portal-gnome`.
+    - Because GNOME Shell was not running (session is running under Window Maker), `xdg-desktop-portal-gnome` failed to establish its D-Bus service, hanging `xdg-desktop-portal` for 25 seconds per portal method call (`ReadAll`, `FileChooser`, `Screenshot`, `Background`).
+- **Remediation & Configuration**:
+  - Configured user portal overrides in `~/.config/xdg-desktop-portal/portals.conf`, `gnome-portals.conf`, and `ubuntu-portals.conf` defining `default=gtk` and disabling unsupported GNOME-specific interfaces.
+  - Created systemd override `~/.config/systemd/user/xdg-desktop-portal.service.d/override.conf` with `Environment=XDG_CURRENT_DESKTOP=WindowMaker`.
+  - Restarted `xdg-desktop-portal.service`; verified instantaneous D-Bus replies.
+  - Removed obsolete workaround variables (`VK_DRIVER_FILES=/dev/null` and `LIBGL_ALWAYS_SOFTWARE=1`) from `~/.profile`, `~/.xsessionrc`, and `~/.config/environment.d/10-qt.conf`.
+  - Verified Telegram Desktop launches instantaneously, uses hardware Vulkan `QRhi` without errors, and window `0x280000a` maps cleanly (`Map State: IsViewable`).
+
+
 
