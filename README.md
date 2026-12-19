@@ -62,8 +62,11 @@ So, ask Gemini to implement support for KSM and Huge Pages.
 It's good, so tell him to rewrite/refactor codebase based on the output of `perf` and `valgrind` (callgrind mode) attached to wmaker, to use modern interface to kernel/X11 facility, with the idea to rewrite algorithms to get the jobs done with much more less CPU cycles and interrupts. The results, just looking at the raw numbers, are wow! (Well, DeepSeek evaluation has some concerns!)
 
 At the moment, it's keeping a little bit of telemetry in `$XDG_RUNTIME_DIR/wmaker/` (falling back to
-`/tmp/wmaker_runtime_logs/`, overridable with `WM_RUNTIME_LOG_DIR`) to evaluate later, and adding some
-stress tests to speed up finding bugs related to recent changes.
+`/tmp/wmaker_runtime_logs/`, overridable with `WM_RUNTIME_LOG_DIR`) to evaluate spikes,
+invalid accesses, ecc. Also adding some
+stress tests to speed up finding bugs related to recent changes and improvement. Instead, in `~/.local/share/wmaker/logs`,
+we keep track of Valgrind logs.
+
 
 Anyway, nights are going letting Gemini and DeepSeek arguing each other as a crazy wedding or,
 as they call it, doing *Reflection*.
@@ -84,6 +87,8 @@ a plain `./configure && make` does not include it.
 Import of features and ideas from [WayLand porting](https://github.com/phkaeser/wlmaker). Also, notify the author about what he can probably "up-port" to its wonderful project.
 
 Now, it's working without a glitch, so, maybe, time to tell to the world!
+
+2026-12-19: add "Disable window resizing with Mod+Wheel and Ctrl+Wheel" in WPrefs
 
 ---
 ### (Original README)
