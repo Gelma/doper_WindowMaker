@@ -1,6 +1,6 @@
 # What's this?
 
-**Short answer:** daily driver **AI-tuned** [Window Maker](https://www.windowmaker.org): crash/leak fixes (Valgrind), X11 round-trip & wrlib/WINGs optimizations (less cycles for repeated operations with caches and code refactoring), **Dbus** support, Coverity, CodeQL, Semgrep hardening and static code analisys.
+**Short answer:** daily driver **AI-tuned** [Window Maker](https://www.windowmaker.org) about crash/leak fixes (Valgrind), X11 round-trip & wrlib/WINGs optimizations (less cycles for repeated operations with caches and code refactoring), **Dbus** support, Coverity, CodeQL, Semgrep hardening and static code analisys.
 
 Well, let's start from the beginning.
 
