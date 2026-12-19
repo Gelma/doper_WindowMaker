@@ -2117,5 +2117,21 @@ static-analysis commits:
   - Removed obsolete workaround variables (`VK_DRIVER_FILES=/dev/null` and `LIBGL_ALWAYS_SOFTWARE=1`) from `~/.profile`, `~/.xsessionrc`, and `~/.config/environment.d/10-qt.conf`.
   - Verified Telegram Desktop launches instantaneously, uses hardware Vulkan `QRhi` without errors, and window `0x280000a` maps cleanly (`Map State: IsViewable`).
 
+## 174. Global `DisableWheelResize` Option (`Mod+Wheel` & `Ctrl+Wheel`) (2026-12-19)
+
+- **Context**: Previously, setting `ResizeIncrement > 0` caused Window Maker to grab `ControlMask + Button4/Button5` and `(MOD_MASK | ControlMask) + Button4/Button5` on client windows, intercepting `Ctrl+Wheel` across applications (e.g. zoom in browsers/editors). Even with `ResizeIncrement = 0`, `MOD_MASK + Button4/Button5` remained grabbed via `AnyButton` and entered `frameMouseDown()` with a pointer grab and 0-pixel configure.
+- **Implementation**:
+  - Added `char disable_wheel_resize` to `wPreferences` in [`src/WindowMaker.h`](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/src/WindowMaker.h#L455).
+  - Registered `DisableWheelResize` (default `"NO"`) in [`src/defaults.c`](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/src/defaults.c#L514-L515) and [`WindowMaker/Defaults/WindowMaker.in`](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/WindowMaker/Defaults/WindowMaker.in#L108), with an `updateMouseGrabs()` callback refreshing `wWindowResetMouseGrabs()` across managed windows on runtime changes to `ResizeIncrement` or `DisableWheelResize`.
+  - Updated [`wWindowResetMouseGrabs()`](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/src/window.c#L3067) to skip `ControlMask` and `MOD_MASK | ControlMask` wheel grabs when `disable_wheel_resize` is active, and updated [`frameMouseDown()`](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/src/window.c#L3403-L3440) to bypass both horizontal (`ControlMask`) and vertical (`MOD_MASK` `Button4`/`Button5`) wheel resize paths.
+  - Updated [`handleButtonPress()`](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/src/event.c#L995-L1011) so `Ctrl+Wheel` / `Mod+Wheel` on client windows is replayed (`ReplayPointer`) rather than swallowed (`AsyncPointer`) when `disable_wheel_resize` is enabled or `Ctrl+Wheel` resize is inactive.
+  - Exposed `"Disable window resizing with Mod+Wheel and Ctrl+Wheel."` (`DisableWheelResize`) in [`WPrefs.app/Expert.c`](file:///home/gelma/dev/prg/intelligenti/wmaker/gelma_github_repo/WPrefs.app/Expert.c#L135-L136).
+- **Verification**:
+  - `make -j$(nproc)` compiled cleanly with 0 warnings; `make check` passed 4/4 (`wrlib_blend_test`, `wrlib_xpm_test`, `wings_bag_test`, `exit_test.sh`).
+  - `tools/static-analysis.sh cppcheck`: 1118 total (6 error, 10 portability, 1100 style, 2 warning) — 0 new findings; `tools/static-analysis.sh check` exited 0 (`no regression against static-analysis.txt`).
+  - `tools/static-analysis.sh semgrep`: 22 total — 0 findings in modified files.
+  - `tools/codeql_analysis.sh`: 401 total (13 error, 138 warning, 250 recommendation) — 0 new findings, CSV/SARIF updated in `QLCodeAnalysis/`.
+
+
 
 
