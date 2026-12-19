@@ -3064,7 +3064,7 @@ void wWindowResetMouseGrabs(WWindow * wwin)
 		 * but we only grab it for Button4 and Button 5 since a lot of apps
 		 * use CTRL+Button1-3 for app related functionality
 		 */
-		if (wPreferences.resize_increment > 0) {
+		if (wPreferences.resize_increment > 0 && !wPreferences.disable_wheel_resize) {
 			wHackedGrabButton(Button4, ControlMask, wwin->client_win,
 							  True, ButtonPressMask | ButtonReleaseMask,
 							  GrabModeSync, GrabModeAsync, None, None);
@@ -3400,7 +3400,7 @@ static void frameMouseDown(WObjDescriptor *desc, XEvent *event)
 	if (event->xbutton.button == Button1)
 		wRaiseFrame(wwin->frame->core);
 
-	if (event->xbutton.state & ControlMask) {
+	if (!wPreferences.disable_wheel_resize && (event->xbutton.state & ControlMask)) {
 		if (event->xbutton.button == Button4) {
 			new_width = wwin->client.width - resize_width_increment;
 			wWindowConstrainSize(wwin, &new_width, &wwin->client.height);
@@ -3414,6 +3414,9 @@ static void frameMouseDown(WObjDescriptor *desc, XEvent *event)
 	}
 
 	if (event->xbutton.state & MOD_MASK) {
+		if (wPreferences.disable_wheel_resize &&
+		    (event->xbutton.button == Button4 || event->xbutton.button == Button5))
+			return;
 		/* move the window */
 		if (XGrabPointer(dpy, wwin->client_win, False,
 				 ButtonMotionMask | ButtonReleaseMask | ButtonPressMask,

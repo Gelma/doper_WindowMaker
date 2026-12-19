@@ -452,6 +452,7 @@ extern struct WPreferences {
 
 	int edge_resistance;
 	int resize_increment;
+	char disable_wheel_resize;         /* disable Mod+Wheel and Ctrl+Wheel window resize */
 	char attract;
 
 	unsigned int workspace_border_size; /* Size in pixels of the workspace border */

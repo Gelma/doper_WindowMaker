@@ -993,7 +993,15 @@ static void handleButtonPress(XEvent * event)
 	}
 
 	if (desc->parent_type == WCLASS_WINDOW) {
-		if (event->xbutton.state & ( MOD_MASK | ControlMask )) {
+		Bool wheel_button = (event->xbutton.button == Button4 || event->xbutton.button == Button5);
+
+		if (wPreferences.disable_wheel_resize && wheel_button &&
+		    (event->xbutton.state & (MOD_MASK | ControlMask))) {
+			XAllowEvents(dpy, ReplayPointer, CurrentTime);
+		} else if ((event->xbutton.state & MOD_MASK) ||
+			   ((event->xbutton.state & ControlMask) &&
+			    !wPreferences.disable_wheel_resize &&
+			    wPreferences.resize_increment > 0 && wheel_button)) {
 			XAllowEvents(dpy, AsyncPointer, CurrentTime);
 		} else {
 			if (wPreferences.ignore_focus_click) {

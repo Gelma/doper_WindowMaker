@@ -148,6 +148,7 @@ static WDECallbackUpdate setClipTitleColor;
 static WDECallbackUpdate setMenuStyle;
 static WDECallbackUpdate setSwPOptions;
 static WDECallbackUpdate updateUsableArea;
+static WDECallbackUpdate updateMouseGrabs;
 
 static WDECallbackUpdate setModifierKeyLabels;
 static WDECallbackUpdate setModifierShortKeyLabels;
@@ -509,7 +510,9 @@ WDefaultEntry optionList[] = {
 	{"EdgeResistance", "30", NULL,
 	    &wPreferences.edge_resistance, getInt, NULL, NULL, NULL},
 	{"ResizeIncrement", "0", NULL,
-	    &wPreferences.resize_increment, getInt, NULL, NULL, NULL},
+	    &wPreferences.resize_increment, getInt, updateMouseGrabs, NULL, NULL},
+	{"DisableWheelResize", "NO", NULL,
+	    &wPreferences.disable_wheel_resize, getBool, updateMouseGrabs, NULL, NULL},
 	{"Attraction", "NO", NULL,
 	    &wPreferences.attract, getBool, NULL, NULL, NULL},
 	{"DisableBlinking", "NO", NULL,
@@ -3583,6 +3586,26 @@ static int updateUsableArea(WScreen * scr, WDefaultEntry * entry, void *bar, voi
 	(void) foo;
 
 	wScreenUpdateUsableArea(scr);
+
+	return 0;
+}
+
+static int updateMouseGrabs(WScreen * scr, WDefaultEntry * entry, void *bar, void *foo)
+{
+	/* Parameter not used, but tell the compiler that it is ok */
+	(void) entry;
+	(void) bar;
+	(void) foo;
+
+	if (scr && !scr->flags.startup) {
+		WWindow *wwin = scr->focused_window;
+
+		while (wwin) {
+			if (wwin->client_win != None)
+				wWindowResetMouseGrabs(wwin);
+			wwin = wwin->prev;
+		}
+	}
 
 	return 0;
 }
