@@ -2131,6 +2131,7 @@ static-analysis commits:
   - `tools/static-analysis.sh cppcheck`: 1118 total (6 error, 10 portability, 1100 style, 2 warning) — 0 new findings; `tools/static-analysis.sh check` exited 0 (`no regression against static-analysis.txt`).
   - `tools/static-analysis.sh semgrep`: 22 total — 0 findings in modified files.
   - `tools/codeql_analysis.sh`: 401 total (13 error, 138 warning, 250 recommendation) — 0 new findings, CSV/SARIF updated in `QLCodeAnalysis/`.
+  - Functional Xvfb verification (`/tmp/wm_wheeltest/run.sh`, private `Xvfb :91`, isolated `$HOME`, real `src/.libs/wmaker --for-real`, minimal Xlib client logging `ButtonPress`, plus a passive-grab probe): 21/21 checks passed — baseline `ResizeIncrement=10, DisableWheelResize=NO` resizes width/height by 10 and swallows the wheel; live `wdwrite` switch to `YES` (inotify reload) removes the `Ctrl`/`Mod+Ctrl` wheel grabs (probe sees `FREE`, `Mod+Button4` still grabbed), leaves sizes unchanged and replays all wheel events to the client (states `0x4`/`0x8`); titlebar wheels do not resize; switching back to `NO` reinstalls the grabs and resizes again; `ResizeIncrement=0` drops the `Ctrl` grabs and replays, then back to `10` restores them. Note: two `wdwrite` calls in the same second can be merged by the pre-existing second-resolution `st_mtime` check in `wDefaultsCheckDomains`.
 
 
 
