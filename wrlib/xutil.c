@@ -24,6 +24,8 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
@@ -300,6 +302,214 @@ RPutXImage(RContext * context, Drawable d, GC gc, RXImage * ximage, int src_x,
 }
 
 #ifdef USE_XSHM
+
+#define SCRATCH_CACHE_SLOTS 8
+#define SCRATCH_SLOT_MAX_BYTES ((size_t)4 * 1024 * 1024)
+#define SCRATCH_POOL_MAX_BYTES ((size_t)8 * 1024 * 1024)
+
+typedef struct {
+	RContext *context;
+	int depth;
+	unsigned width;
+	unsigned height;
+	size_t bytes;
+	RXImage *ximg;
+	unsigned long last_serial;
+	unsigned long last_used;
+	int in_use;
+} ScratchXImageSlot;
+
+static ScratchXImageSlot scratch_pool[SCRATCH_CACHE_SLOTS];
+static unsigned long scratch_use_clock = 0;
+static size_t scratch_pool_bytes = 0;
+
+static void evict_scratch_slot(int idx)
+{
+	ScratchXImageSlot *slot = &scratch_pool[idx];
+
+	if (!slot->ximg)
+		return;
+
+	RDestroyXImage(slot->context, slot->ximg);
+	if (scratch_pool_bytes >= slot->bytes)
+		scratch_pool_bytes -= slot->bytes;
+	else
+		scratch_pool_bytes = 0;
+	memset(slot, 0, sizeof(*slot));
+}
+
+RXImage *R_AcquireScratchXImage(RContext *context, int depth, unsigned width, unsigned height)
+{
+	unsigned cap_w, cap_h;
+	size_t est_bytes, actual_bytes;
+	unsigned long processed;
+	int i, idle_idx = -1, busy_idx = -1, empty_idx = -1;
+	size_t idle_area = 0, busy_area = 0;
+	RXImage *ximg;
+
+	if (!context)
+		return NULL;
+
+	if (width == 0 || height == 0 || !context->attribs->use_shared_memory)
+		return RCreateXImage(context, depth, width, height);
+
+	cap_w = (width <= UINT_MAX - 63U) ? ((width + 63U) & ~63U) : width;
+	cap_h = (height <= UINT_MAX - 31U) ? ((height + 31U) & ~31U) : height;
+
+	if (cap_h == 0 || (size_t)cap_w > SIZE_MAX / 4U / (size_t)cap_h)
+		return RCreateXImage(context, depth, width, height);
+
+	est_bytes = (size_t)cap_w * (size_t)cap_h * 4U;
+	if (est_bytes > SCRATCH_SLOT_MAX_BYTES)
+		return RCreateXImage(context, depth, width, height);
+
+	processed = LastKnownRequestProcessed(context->dpy);
+
+	for (i = 0; i < SCRATCH_CACHE_SLOTS; i++) {
+		ScratchXImageSlot *s = &scratch_pool[i];
+
+		if (!s->ximg) {
+			if (empty_idx < 0)
+				empty_idx = i;
+			continue;
+		}
+		if (s->in_use || s->context != context || s->depth != depth)
+			continue;
+		if (s->width < width || s->height < height)
+			continue;
+		if ((size_t)s->width > (size_t)width * 2U + 128U ||
+		    (size_t)s->height > (size_t)height * 2U + 64U)
+			continue;
+
+		{
+			size_t area = (size_t)s->width * (size_t)s->height;
+
+			if ((long)(s->last_serial - processed) <= 0) {
+				if (idle_idx < 0 || area < idle_area) {
+					idle_idx = i;
+					idle_area = area;
+				}
+			} else {
+				if (busy_idx < 0 || area < busy_area) {
+					busy_idx = i;
+					busy_area = area;
+				}
+			}
+		}
+	}
+
+	/* Pass 1: idle cached slot, zero XSync round-trips */
+	if (idle_idx >= 0) {
+		scratch_pool[idle_idx].in_use = 1;
+		scratch_pool[idle_idx].last_used = ++scratch_use_clock;
+		return scratch_pool[idle_idx].ximg;
+	}
+
+	/* Pass 2: allocate a new cached slot while budget allows */
+	if (empty_idx >= 0 && scratch_pool_bytes + est_bytes <= SCRATCH_POOL_MAX_BYTES) {
+		ximg = RCreateXImage(context, depth, cap_w, cap_h);
+		if (!ximg)
+			return NULL;
+		if (!ximg->is_shared || !ximg->image || ximg->image->bytes_per_line <= 0)
+			return ximg;
+
+		actual_bytes = (size_t)ximg->image->bytes_per_line * (size_t)cap_h;
+		if (actual_bytes > SCRATCH_SLOT_MAX_BYTES ||
+		    scratch_pool_bytes + actual_bytes > SCRATCH_POOL_MAX_BYTES)
+			return ximg;
+
+		scratch_pool[empty_idx].context = context;
+		scratch_pool[empty_idx].depth = depth;
+		scratch_pool[empty_idx].width = cap_w;
+		scratch_pool[empty_idx].height = cap_h;
+		scratch_pool[empty_idx].bytes = actual_bytes;
+		scratch_pool[empty_idx].ximg = ximg;
+		scratch_pool[empty_idx].last_serial = 0;
+		scratch_pool[empty_idx].last_used = ++scratch_use_clock;
+		scratch_pool[empty_idx].in_use = 1;
+		scratch_pool_bytes += actual_bytes;
+		return ximg;
+	}
+
+	/* Pass 3: reuse an in-flight matching slot after a single XSync */
+	if (busy_idx >= 0) {
+		XSync(context->dpy, False);
+		scratch_pool[busy_idx].in_use = 1;
+		scratch_pool[busy_idx].last_used = ++scratch_use_clock;
+		return scratch_pool[busy_idx].ximg;
+	}
+
+	/* Pass 4: cache miss, allocate and evict LRU idle slot(s) if needed */
+	ximg = RCreateXImage(context, depth, cap_w, cap_h);
+	if (!ximg)
+		return NULL;
+	if (!ximg->is_shared || !ximg->image || ximg->image->bytes_per_line <= 0)
+		return ximg;
+
+	actual_bytes = (size_t)ximg->image->bytes_per_line * (size_t)cap_h;
+	if (actual_bytes > SCRATCH_SLOT_MAX_BYTES)
+		return ximg;
+
+	while (empty_idx < 0 || scratch_pool_bytes + actual_bytes > SCRATCH_POOL_MAX_BYTES) {
+		int lru_idx = -1;
+
+		for (i = 0; i < SCRATCH_CACHE_SLOTS; i++) {
+			if (scratch_pool[i].ximg && !scratch_pool[i].in_use) {
+				if (lru_idx < 0 ||
+				    scratch_pool[i].last_used < scratch_pool[lru_idx].last_used)
+					lru_idx = i;
+			}
+		}
+		if (lru_idx < 0)
+			return ximg;
+
+		evict_scratch_slot(lru_idx);
+		if (empty_idx < 0)
+			empty_idx = lru_idx;
+	}
+
+	scratch_pool[empty_idx].context = context;
+	scratch_pool[empty_idx].depth = depth;
+	scratch_pool[empty_idx].width = cap_w;
+	scratch_pool[empty_idx].height = cap_h;
+	scratch_pool[empty_idx].bytes = actual_bytes;
+	scratch_pool[empty_idx].ximg = ximg;
+	scratch_pool[empty_idx].last_serial = 0;
+	scratch_pool[empty_idx].last_used = ++scratch_use_clock;
+	scratch_pool[empty_idx].in_use = 1;
+	scratch_pool_bytes += actual_bytes;
+	return ximg;
+}
+
+void R_ReleaseScratchXImage(RContext *context, RXImage *rximage)
+{
+	int i;
+
+	if (!rximage)
+		return;
+
+	for (i = 0; i < SCRATCH_CACHE_SLOTS; i++) {
+		if (scratch_pool[i].ximg == rximage) {
+			scratch_pool[i].last_serial = context ? (NextRequest(context->dpy) - 1UL) : 0;
+			scratch_pool[i].in_use = 0;
+			return;
+		}
+	}
+
+	RDestroyXImage(context, rximage);
+}
+
+void R_FlushXImageCache(RContext *context)
+{
+	int i;
+
+	for (i = 0; i < SCRATCH_CACHE_SLOTS; i++) {
+		if (scratch_pool[i].ximg &&
+		    (context == NULL || scratch_pool[i].context == context))
+			evict_scratch_slot(i);
+	}
+}
+
 Pixmap R_CreateXImageMappedPixmap(RContext * context, RXImage * rximage)
 {
 	Pixmap pix;
@@ -309,6 +519,24 @@ Pixmap R_CreateXImageMappedPixmap(RContext * context, RXImage * rximage)
 			       rximage->image->width, rximage->image->height, rximage->image->depth);
 
 	return pix;
+}
+
+#else				/* !USE_XSHM */
+
+RXImage *R_AcquireScratchXImage(RContext *context, int depth, unsigned width, unsigned height)
+{
+	return RCreateXImage(context, depth, width, height);
+}
+
+void R_ReleaseScratchXImage(RContext *context, RXImage *rximage)
+{
+	if (rximage)
+		RDestroyXImage(context, rximage);
+}
+
+void R_FlushXImageCache(RContext *context)
+{
+	(void)context;
 }
 
 #endif				/* USE_XSHM */

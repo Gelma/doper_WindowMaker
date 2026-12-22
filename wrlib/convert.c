@@ -246,7 +246,7 @@ static RXImage *image2TrueColor(RContext * ctx, RImage * image)
 	unsigned short *rtable, *gtable, *btable;
 	int channels = (HAS_ALPHA(image) ? 4 : 3);
 
-	ximg = RCreateXImage(ctx, ctx->depth, image->width, image->height);
+	ximg = R_AcquireScratchXImage(ctx, ctx->depth, image->width, image->height);
 	if (!ximg) {
 		return NULL;
 	}
@@ -265,7 +265,7 @@ static RXImage *image2TrueColor(RContext * ctx, RImage * image)
 
 	if (rtable == NULL || gtable == NULL || btable == NULL) {
 		RErrorCode = RERR_NOMEMORY;
-		RDestroyXImage(ctx, ximg);
+		R_ReleaseScratchXImage(ctx, ximg);
 		return NULL;
 	}
 
@@ -354,7 +354,7 @@ static RXImage *image2TrueColor(RContext * ctx, RImage * image)
 				NFREE(err);
 				NFREE(nerr);
 				RErrorCode = RERR_NOMEMORY;
-				RDestroyXImage(ctx, ximg);
+				R_ReleaseScratchXImage(ctx, ximg);
 				return NULL;
 			}
 
@@ -380,7 +380,7 @@ static RXImage *image2Bitmap(RContext * ctx, RImage * image, int threshold)
 	unsigned char *alpha;
 	int x, y;
 
-	ximg = RCreateXImage(ctx, 1, image->width, image->height);
+	ximg = R_AcquireScratchXImage(ctx, 1, image->width, image->height);
 	if (!ximg) {
 		return NULL;
 	}
@@ -439,6 +439,7 @@ int RConvertImage(RContext * context, RImage * image, Pixmap * pixmap)
 		 */
 		XCopyArea(context->dpy, tmp, *pixmap, context->copy_gc, 0, 0, image->width, image->height, 0, 0);
 		XFreePixmap(context->dpy, tmp);
+		XFlush(context->dpy);
 	} else {
 		RPutXImage(context, *pixmap, context->copy_gc, ximg, 0, 0, 0, 0, image->width, image->height);
 	}
@@ -446,7 +447,7 @@ int RConvertImage(RContext * context, RImage * image, Pixmap * pixmap)
 	RPutXImage(context, *pixmap, context->copy_gc, ximg, 0, 0, 0, 0, image->width, image->height);
 #endif				/* !USE_XSHM */
 
-	RDestroyXImage(context, ximg);
+	R_ReleaseScratchXImage(context, ximg);
 
 	return True;
 }
@@ -484,7 +485,7 @@ int RConvertImageMask(RContext * context, RImage * image, Pixmap * pixmap, Pixma
 	gcv.graphics_exposures = False;
 	gc = XCreateGC(context->dpy, *mask, GCForeground | GCBackground | GCGraphicsExposures, &gcv);
 	RPutXImage(context, *mask, gc, ximg, 0, 0, 0, 0, image->width, image->height);
-	RDestroyXImage(context, ximg);
+	R_ReleaseScratchXImage(context, ximg);
 	XFreeGC(context->dpy, gc);
 
 	return True;
