@@ -2175,6 +2175,18 @@ static-analysis commits:
   - `./tools/coverity_upload.sh` (with `y` confirmation): archived `/tmp/.wmaker-coverity.0ybIODbi/wmaker.lzma` (`8,7M`) and uploaded project `Gelma-wmaker` version `26.12.22.1753` (`Build successfully submitted.`).
   - Note: `/opt/wmaker` was intentionally not overwritten (outside workspace; `make install` / `build_and_install.sh` left to the user).
 
+## 177. Coverity Scan Review & `wmiv` Uninitialized Pixmap Fix (2026-12-22)
+
+- **Scan review (`/tmp/coverity_details/*`)**:
+  - 0 new defects in any of the recent optimization commits (`wrlib/xutil.*`, `wrlib/convert.c`, `wrlib/context.c`, `src/framewin.c`, `src/menu.c`, `src/switchmenu.c`, `src/misc.c`, `WINGs/winputmethod.c`, `src/workspace.c`, `src/icon.c`, `src/snihost.c`, `src/defaults.c`, `WPrefs.app/Expert.c`).
+  - Out of 16 total CIDs: 13 `Dismissed` (pre-existing from `11/04/26`), 1 pre-existing false positive (`CID 1686110` in `wrlib/load_ppm.c:129`, `pm_getuint`, already bounded by `++digits > 10 || i > INT_MAX / 10` and `EOF`), and 2 real pre-existing uninitialized-variable bugs (`CID 1694050`, `CID 1694051`) in `util/wmiv.c`.
+- **Commit**:
+  - `9d005759` — `util/wmiv.c`: Initialized `icon_pixmap = None` and `icon_shape = None` under `#ifdef USE_XPM` so cleanup does not pass uninitialized stack values to `XFreePixmap()` if `XAllocWMHints()` returns `NULL` or `XpmCreatePixmapFromData()` fails.
+- **Verification**:
+  - `make -C util wmiv`: 0 errors, 0 warnings.
+  - `make check`: 4/4 PASS.
+  - `./tools/static-analysis.sh check`: `no regression against static-analysis.txt`.
+
 
 
 
