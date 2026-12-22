@@ -64,6 +64,7 @@ static void get_rimage_icon_from_default_icon(WIcon *icon);
 static void get_rimage_icon_from_x11(WIcon *icon);
 
 static void icon_update_pixmap(WIcon *icon, RImage *image);
+static void rebuild_icon_pixmap(WIcon *icon);
 static void unset_icon_image(WIcon *icon);
 
 /****** Notification Observers ******/
@@ -203,8 +204,19 @@ static WIcon *icon_create_core(WScreen *scr, int coord_x, int coord_y)
 	icon->file = NULL;
 	icon->file_image = NULL;
 	icon->icon_win = None;
+	icon->cached_pixmap = None;
+	icon->cached_pixmap_valid = 0;
 
 	return icon;
+}
+
+static void invalidate_cached_icon_pixmap(WIcon *icon)
+{
+	if (icon->cached_pixmap != None) {
+		XFreePixmap(dpy, icon->cached_pixmap);
+		icon->cached_pixmap = None;
+	}
+	icon->cached_pixmap_valid = 0;
 }
 
 void wIconDestroy(WIcon *icon)
@@ -232,6 +244,8 @@ void wIconDestroy(WIcon *icon)
 
 	if (icon->pixmap)
 		XFreePixmap(dpy, icon->pixmap);
+
+	invalidate_cached_icon_pixmap(icon);
 
 	if (icon->mini_preview)
 		XFreePixmap(dpy, icon->mini_preview);
@@ -579,11 +593,38 @@ static void cycleColor(void *data)
 
 void wIconSetHighlited(WIcon *icon, Bool flag)
 {
-	if (icon->highlighted == flag)
+	unsigned int old_hl = icon->highlighted;
+	unsigned int new_hl = flag ? 1 : 0;
+
+	if (old_hl == new_hl)
 		return;
 
-	icon->highlighted = flag;
-	update_icon_pixmap(icon);
+	icon->highlighted = new_hl;
+
+	if (icon->cached_pixmap_valid && icon->cached_pixmap != None &&
+	    icon->cached_highlighted == new_hl &&
+	    icon->cached_shadowed == icon->shadowed) {
+		Pixmap prev = icon->pixmap;
+
+		icon->pixmap = icon->cached_pixmap;
+		icon->cached_pixmap = prev;
+		icon->cached_highlighted = old_hl;
+		icon->cached_pixmap_valid = (prev != None);
+
+		XSetWindowBackgroundPixmap(dpy, icon->core->window, icon->pixmap);
+		wIconPaint(icon);
+		return;
+	}
+
+	invalidate_cached_icon_pixmap(icon);
+	if (icon->pixmap != None) {
+		icon->cached_pixmap = icon->pixmap;
+		icon->cached_highlighted = old_hl;
+		icon->cached_shadowed = icon->shadowed;
+		icon->cached_pixmap_valid = 1;
+		icon->pixmap = None;
+	}
+	rebuild_icon_pixmap(icon);
 }
 
 void wIconSelect(WIcon *icon)
@@ -609,6 +650,7 @@ void wIconSelect(WIcon *icon)
 
 static void unset_icon_image(WIcon *icon)
 {
+	invalidate_cached_icon_pixmap(icon);
 	if (icon->file) {
 		wfree(icon->file);
 		icon->file = NULL;
@@ -683,7 +725,7 @@ void wIconUpdate(WIcon *icon)
 	update_icon_pixmap(icon);
 }
 
-void update_icon_pixmap(WIcon *icon)
+static void rebuild_icon_pixmap(WIcon *icon)
 {
 	if (icon->pixmap != None)
 		XFreePixmap(dpy, icon->pixmap);
@@ -706,6 +748,12 @@ void update_icon_pixmap(WIcon *icon)
 
 	/* Paint it */
 	wIconPaint(icon);
+}
+
+void update_icon_pixmap(WIcon *icon)
+{
+	invalidate_cached_icon_pixmap(icon);
+	rebuild_icon_pixmap(icon);
 }
 
 static void get_rimage_icon_from_x11(WIcon *icon)
