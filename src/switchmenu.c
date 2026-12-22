@@ -316,8 +316,8 @@ void UpdateSwitchMenu(WScreen * scr, WWindow * wwin, int action)
 					break;
 
 				case ACTION_CHANGE:
-					if (entry->text)
-						wfree(entry->text);
+				{
+					char new_rtext[MAX_RTEXT_LENGTH];
 
 					if (wwin->frame->title)
 						snprintf(title, MAX_MENU_TEXT_LENGTH, "%s", wwin->frame->title);
@@ -325,12 +325,38 @@ void UpdateSwitchMenu(WScreen * scr, WWindow * wwin, int action)
 						snprintf(title, MAX_MENU_TEXT_LENGTH, "%s", DEF_WINDOW_TITLE);
 
 					t = ShrinkString(scr->menu_entry_font, title, MAX_WINDOWLIST_WIDTH);
+					fillRtext(new_rtext, sizeof(new_rtext), wwin, scr);
+
+					if (entry->text && strcmp(entry->text, t) == 0 &&
+					    entry->rtext && strcmp(entry->rtext, new_rtext) == 0) {
+						wfree(t);
+						return;
+					}
+
+					if (entry->text)
+						wfree(entry->text);
 					entry->text = t;
 
-					fillRtext(entry->rtext, MAX_RTEXT_LENGTH, wwin, scr);
+					if (entry->rtext)
+						memcpy(entry->rtext, new_rtext, sizeof(new_rtext));
+
+					if (!switchmenu->flags.mapped &&
+					    !(switchmenu->brother && switchmenu->brother->flags.mapped)) {
+						switchmenu->flags.realized = 0;
+						if (switchmenu->brother)
+							switchmenu->brother->flags.realized = 0;
+						return;
+					}
+
+					if (switchmenu->flags.realized &&
+					    wMenuRequiredWidth(switchmenu) == switchmenu->menu->width) {
+						wMenuPaintEntry(switchmenu, i);
+						return;
+					}
 
 					checkVisibility = 1;
 					break;
+				}
 
 				case ACTION_CHANGE_WORKSPACE:
 					if (entry->rtext) {
@@ -369,6 +395,10 @@ void UpdateSwitchMenu(WScreen * scr, WWindow * wwin, int action)
 					break;
 
 				case ACTION_CHANGE_STATE:
+				{
+					int old_type = entry->flags.indicator_type;
+					int old_on = entry->flags.indicator_on;
+
 					if (wwin->flags.hidden) {
 						entry->flags.indicator_type = MI_HIDDEN;
 						entry->flags.indicator_on = 1;
@@ -382,7 +412,12 @@ void UpdateSwitchMenu(WScreen * scr, WWindow * wwin, int action)
 						entry->flags.indicator_on = wwin->flags.focused;
 						entry->flags.indicator_type = MI_DIAMOND;
 					}
-					break;
+
+					if (old_type != entry->flags.indicator_type ||
+					    old_on != entry->flags.indicator_on)
+						wMenuPaintEntry(switchmenu, i);
+					return;
+				}
 				}
 				break;
 			}
@@ -400,7 +435,6 @@ void UpdateSwitchMenu(WScreen * scr, WWindow * wwin, int action)
 				  switchmenu->frame_y, False);
 		}
 	}
-	wMenuPaint(switchmenu);
 }
 
 static void UpdateSwitchMenuWorkspace(WScreen *scr, int workspace)

@@ -23,6 +23,7 @@
 #include <X11/Xatom.h>
 #include <sys/stat.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -304,17 +305,100 @@ static int utf8_find_char_start(const char *string, int pos)
 	return pos;
 }
 
+#define SHRINK_CACHE_SIZE 16
+#define SHRINK_CACHE_MAX_LEN 512
+
+typedef struct {
+	WMFont *font;
+	int font_height;
+	int ellipsis_w;
+	int width;
+	uint32_t hash;
+	size_t src_len;
+	char *src;
+	char *res;
+} ShrinkCacheEntry;
+
+static ShrinkCacheEntry shrink_cache[SHRINK_CACHE_SIZE];
+static int shrink_cache_victim = 0;
+
+static uint32_t shrink_str_hash(WMFont *font, int width, const char *s, size_t len)
+{
+	uint32_t h = 2166136261U;
+	uintptr_t fptr = (uintptr_t)font;
+	size_t i;
+
+	h ^= (uint32_t)(fptr & 0xffffffffU);
+	h *= 16777619U;
+	h ^= (uint32_t)(fptr >> 32);
+	h *= 16777619U;
+	h ^= (uint32_t)width;
+	h *= 16777619U;
+	for (i = 0; i < len; i++) {
+		h ^= (unsigned char)s[i];
+		h *= 16777619U;
+	}
+	return h;
+}
+
+void wFreeShrinkStringCache(void)
+{
+	int i;
+
+	for (i = 0; i < SHRINK_CACHE_SIZE; i++) {
+		if (shrink_cache[i].src) {
+			wfree(shrink_cache[i].src);
+			shrink_cache[i].src = NULL;
+		}
+		if (shrink_cache[i].res) {
+			wfree(shrink_cache[i].res);
+			shrink_cache[i].res = NULL;
+		}
+		shrink_cache[i].font = NULL;
+		shrink_cache[i].font_height = 0;
+		shrink_cache[i].ellipsis_w = 0;
+		shrink_cache[i].width = 0;
+		shrink_cache[i].hash = 0;
+		shrink_cache[i].src_len = 0;
+	}
+	shrink_cache_victim = 0;
+}
+
 char *ShrinkString(WMFont *font, const char *string, int width)
 {
-	int w, w1 = 0;
+	int w, orig_w, w1 = 0;
 	int p;
+	int font_height, ellipsis_w;
+	int orig_width = width;
+	uint32_t hash = 0;
+	size_t src_len;
+	const char *orig_string = string;
 	char *pos;
 	char *text;
 	int p1, p2, t, utf8_safe_pos;
+	int i;
 
-	p = strlen(string);
-	w = WMWidthOfString(font, string, p);
-	text = wmalloc(strlen(string) + 8);
+	src_len = strlen(string);
+	font_height = WMFontHeight(font);
+	ellipsis_w = WMWidthOfString(font, "...", 3);
+
+	if (src_len > 0 && src_len <= SHRINK_CACHE_MAX_LEN) {
+		hash = shrink_str_hash(font, orig_width, orig_string, src_len);
+		for (i = 0; i < SHRINK_CACHE_SIZE; i++) {
+			ShrinkCacheEntry *e = &shrink_cache[i];
+
+			if (e->src && e->hash == hash && e->font == font &&
+			    e->font_height == font_height && e->ellipsis_w == ellipsis_w &&
+			    e->width == orig_width && e->src_len == src_len &&
+			    memcmp(e->src, orig_string, src_len) == 0) {
+				return wstrdup(e->res);
+			}
+		}
+	}
+
+	p = (int)src_len;
+	orig_w = w = WMWidthOfString(font, string, p);
+	text = wmalloc(src_len + 8);
 	strcpy(text, string);
 	if (w <= width)
 		return text;
@@ -325,56 +409,90 @@ char *ShrinkString(WMFont *font, const char *string, int width)
 
 	if (pos) {
 		*pos = 0;
-		p = strlen(text);
+		p = (int)strlen(text);
 		w1 = WMWidthOfString(font, text, p);
 		if (w1 > width) {
 			p = 0;
 			*pos = ' ';
 			*text = 0;
+			w1 = 0;
 		} else {
 			*pos = 0;
 			width -= w1;
 			p++;
 		}
 		string += p;
-		p = strlen(string);
+		p = (int)strlen(string);
 	} else {
 		*text = 0;
 	}
 	strcat(text, "...");
-	width -= WMWidthOfString(font, "...", 3);
+	width -= ellipsis_w;
 
-	p1 = 0;
-	p2 = p;
-	t = (p2 - p1) / 2;
-	while (p2 > p1) {
-		int old_t = t;
-		/* ensure we cut at UTF-8 character boundary */
-		utf8_safe_pos = utf8_find_char_start(string, p - t);
-		t = p - utf8_safe_pos;
+	if (width <= 0 || p <= 0) {
+		p1 = 0;
+	} else {
+		int rem_w = orig_w - w1;
 
-		w = WMWidthOfString(font, &string[utf8_safe_pos], t);
-		if (w > width) {
-			p2 = t;
-		} else if (w < width) {
-			p1 = t;
+		p1 = 0;
+		p2 = p;
+		if (rem_w > width && p > 1) {
+			t = (int)(((long long)p * (long long)width) / (long long)rem_w);
+			if (t < 1)
+				t = 1;
+			else if (t >= p)
+				t = p - 1;
 		} else {
-			p1 = t;
-			break;
+			t = (p2 - p1) / 2;
 		}
+		while (p2 > p1) {
+			int old_t = t;
+			/* ensure we cut at UTF-8 character boundary */
+			utf8_safe_pos = utf8_find_char_start(string, p - t);
+			t = p - utf8_safe_pos;
 
-		/* Calculate new t for next iteration */
-		t = p1 + (p2 - p1) / 2;
+			w = WMWidthOfString(font, &string[utf8_safe_pos], t);
+			if (w > width) {
+				p2 = t;
+			} else if (w < width) {
+				p1 = t;
+			} else {
+				p1 = t;
+				break;
+			}
 
-		/* Prevent infinite loop if we're not making progress */
-		if (t == old_t || (p2 - p1) <= 1) {
-			break;
+			/* Calculate new t for next iteration */
+			t = p1 + (p2 - p1) / 2;
+
+			/* Prevent infinite loop if we're not making progress */
+			if (t == old_t || (p2 - p1) <= 1) {
+				break;
+			}
 		}
 	}
 
 	/* ensure final cut is at UTF-8 character boundary */
 	utf8_safe_pos = utf8_find_char_start(string, p - p1);
 	strcat(text, &string[utf8_safe_pos]);
+
+	if (src_len > 0 && src_len <= SHRINK_CACHE_MAX_LEN) {
+		int slot = shrink_cache_victim;
+
+		shrink_cache_victim = (shrink_cache_victim + 1) % SHRINK_CACHE_SIZE;
+		if (shrink_cache[slot].src)
+			wfree(shrink_cache[slot].src);
+		if (shrink_cache[slot].res)
+			wfree(shrink_cache[slot].res);
+
+		shrink_cache[slot].font = font;
+		shrink_cache[slot].font_height = font_height;
+		shrink_cache[slot].ellipsis_w = ellipsis_w;
+		shrink_cache[slot].width = orig_width;
+		shrink_cache[slot].hash = hash;
+		shrink_cache[slot].src_len = src_len;
+		shrink_cache[slot].src = wstrdup(orig_string);
+		shrink_cache[slot].res = wstrdup(text);
+	}
 
 	return text;
 }

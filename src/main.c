@@ -203,6 +203,7 @@ noreturn void Exit(int status)
 	wTelemetryShutdown();
 
 	wWindowFreeKeyGrabs();
+	wFreeShrinkStringCache();
 
 	WMReleaseApplication();
 
