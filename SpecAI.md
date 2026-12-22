@@ -2156,6 +2156,25 @@ static-analysis commits:
   - `tools/codeql_analysis.sh`: 401 total (13 error / 138 warning / 250 recommendation), exact match with baseline (`Removed: {}`, `Added: {}` across every `(rule, severity, file)` tuple); `QLCodeAnalysis/` refreshed.
   - Note: `/opt/wmaker` was intentionally not overwritten (outside workspace; `make install` / `build_and_install.sh` left to the user).
 
+## 176. SNI Icon Deduplication, LockMemory (mlockall) & Profiling Improvements (2026-12-22)
+
+- **Context**: Post-optimization `perf` (`/tmp/wmaker_perf.data`, 2.4 GB, `inherit=1`) and runtime telemetry (`/run/user/1000/wmaker/runtime_stats.log`, `latency_spikes.log`) on the installed `0.96.0` build showed the previous hotspots reduced significantly (`handlePropertyNotify` 27.44% → 8.6%, `UpdateSwitchMenu` 22.30% → 3.4%, `RConvertImage` 18.48% → 1.7%), leaving `sni_dbus_input_proc` (~26% of `wmaker`, via `sni_on_get_all_reply` → `RSmoothScaleImage`) as the top remaining WM hotspot, 54,950 major page faults with up to 19.96 s swap-in stalls under QEMU/RAM pressure, and oversized `perf.data` captures from child-process inheritance.
+- **Commits**:
+  - `ec2e7bc6` — `src/snihost.c`: Replaced eager `sni_extract_icon_pixmap()` decoding with zero-allocation `sni_select_icon_pixmap()` (overflow-safe `(size_t)n_bytes >= (size_t)w * (size_t)h * 4U` with `n_bytes > 0`), 64-bit FNV-1a `sni_hash_pixmap()`, and lazy `sni_build_icon_pixmap()`. Kept `DBusMessage *reply` alive until after icon selection, fallback resolution, and decode; tracked `applied_icon_kind`, `applied_icon_size`, `applied_pixmap_w`, `applied_pixmap_h`, `applied_pixmap_hash`, `applied_icon_name`, and `applied_theme_path` (freed in `sni_free_item()`) to skip unchanged `RCreateImage`/`RSmoothScaleImage`/`RConvertImage`/`wAppIconPaint()` work while preserving the `needs_attention` fallback chain (`attn_pixmap` → `attention_icon_name` → `icon_pixmap` → `icon_name`). Also avoided reallocating `aicon->wm_instance` when unchanged.
+  - `e7b880e6` — `src/WindowMaker.h`, `src/misc.h`, `src/misc.c`, `src/defaults.c`, `WindowMaker/Defaults/WindowMaker.in`, `WPrefs.app/Expert.c`: Added the `LockMemory` boolean preference (default `YES`), wired via `updateLockMemory()` to `wMemoryLockUpdate(Bool enable)`. On Linux, it locks process memory using `mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)` (falling back without `MCL_ONFAULT` on `EINVAL`), skips locking when running under Valgrind (`VALGRIND_LAUNCHER` / `vgpreload`) or when `RLIMIT_MEMLOCK` is below 64 MiB (unless `RLIM_INFINITY`), emits one-shot `wwarning()` messages on failure, and unlocks with `munlockall()` when disabled. Exposed the option in `WindowMaker.in` and `WPrefs` Expert settings.
+  - `4de38b6a` — `tools/profile.sh`, `Suggerimenti_Profiling.txt`: Added `--no-inherit` to `perf stat` and `perf record` invocations in `tools/profile.sh` and updated the sample command in `Suggerimenti_Profiling.txt` to avoid inheriting child processes. (Also cleaned up the pre-existing untracked `000000_Note_Profiling.sh` script with `set -euo pipefail` and `--no-inherit`, kept untracked.)
+  - `a255e9ad` — `QLCodeAnalysis/wmaker-results.csv`, `QLCodeAnalysis/wmaker-results.sarif`: Refreshed CodeQL results after the SNI and `LockMemory` changes.
+- **Verification**:
+  - `make -j$(nproc)`: 0 errors, 0 warnings.
+  - `make check`: 4/4 PASS (`wrlib_blend_test`, `wrlib_xpm_test`, `wings_bag_test`, `exit_test.sh`, including `check-wmaker-loaddef-callbacks.sh`).
+  - `EXIT_TEST_ARGS=--valgrind make exit-test`: all exit tests passed (`SIGTERM` exit 0, `SIGUSR1` restart, `SIGUSR2` reload/telemetry, Valgrind clean shutdown).
+  - Isolated `Xvfb :94` functional test (`src/.libs/wmaker --for-real` with `LD_LIBRARY_PATH` pointing to `WINGs/.libs:wrlib/.libs`): `VmLck` in `/proc/$WM_PID/status` toggled `129128 kB` (`LockMemory = YES`) → `0 kB` (`wdwrite WindowMaker LockMemory NO` + `SIGUSR2`) → `129128 kB` (`LockMemory YES` + `SIGUSR2`), exit status `0`.
+  - `bash -n` and `shellcheck` on `000000_Note_Profiling.sh` passed cleanly; `tools/profile.sh` showed only 5 pre-existing `info` notes outside the edited lines.
+  - `./tools/static-analysis.sh check`: `no regression against static-analysis.txt`.
+  - `./tools/codeql_analysis.sh`: 401 total (`13 error`, `138 warning`, `250 recommendation`), exact match with baseline (`Removed: {}`, `Added: {}`).
+  - `./tools/coverity_upload.sh` (with `y` confirmation): archived `/tmp/.wmaker-coverity.0ybIODbi/wmaker.lzma` (`8,7M`) and uploaded project `Gelma-wmaker` version `26.12.22.1753` (`Build successfully submitted.`).
+  - Note: `/opt/wmaker` was intentionally not overwritten (outside workspace; `make install` / `build_and_install.sh` left to the user).
+
 
 
 
