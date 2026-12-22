@@ -106,6 +106,7 @@
 	HotCornerLeaveActions = ("None", "None", "None", "None");
 	ResizeIncrement = 0;
 	DisableWheelResize = NO;
+	LockMemory = YES;
 	Attraction = NO;
 	DisableBlinking = NO;
 	SingleClickLaunch = NO;

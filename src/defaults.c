@@ -149,6 +149,7 @@ static WDECallbackUpdate setMenuStyle;
 static WDECallbackUpdate setSwPOptions;
 static WDECallbackUpdate updateUsableArea;
 static WDECallbackUpdate updateMouseGrabs;
+static WDECallbackUpdate updateLockMemory;
 
 static WDECallbackUpdate setModifierKeyLabels;
 static WDECallbackUpdate setModifierShortKeyLabels;
@@ -513,6 +514,8 @@ WDefaultEntry optionList[] = {
 	    &wPreferences.resize_increment, getInt, updateMouseGrabs, NULL, NULL},
 	{"DisableWheelResize", "NO", NULL,
 	    &wPreferences.disable_wheel_resize, getBool, updateMouseGrabs, NULL, NULL},
+	{"LockMemory", "YES", NULL,
+	    &wPreferences.lock_memory, getBool, updateLockMemory, NULL, NULL},
 	{"Attraction", "NO", NULL,
 	    &wPreferences.attract, getBool, NULL, NULL, NULL},
 	{"DisableBlinking", "NO", NULL,
@@ -3606,6 +3609,19 @@ static int updateMouseGrabs(WScreen * scr, WDefaultEntry * entry, void *bar, voi
 			wwin = wwin->prev;
 		}
 	}
+
+	return 0;
+}
+
+static int updateLockMemory(WScreen *scr, WDefaultEntry *entry, void *bar, void *foo)
+{
+	/* Parameter not used, but tell the compiler that it is ok */
+	(void) scr;
+	(void) entry;
+	(void) bar;
+	(void) foo;
+
+	wMemoryLockUpdate(wPreferences.lock_memory);
 
 	return 0;
 }

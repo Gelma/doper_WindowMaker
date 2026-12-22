@@ -135,6 +135,9 @@ static struct expert_option {
 	{ N_("Disable window resizing with Mod+Wheel and Ctrl+Wheel."),
 	  /* default: */ False, OPTION_WMAKER, "DisableWheelResize"},
 
+	{ N_("Lock Window Maker memory in RAM (mlockall) to prevent swap-in stalls."),
+	  /* default: */ True, OPTION_WMAKER, "LockMemory"},
+
 #ifdef USE_RANDR
 	{ N_("Automatically (de)activate monitors on hotplug events."),
 	  /* default: */ False, OPTION_WMAKER, "HotplugMonitor"},

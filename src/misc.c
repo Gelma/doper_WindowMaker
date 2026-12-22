@@ -34,6 +34,10 @@
 #include <time.h>
 #include <errno.h>
 #include <poll.h>
+#ifdef __linux__
+#include <sys/mman.h>
+#include <sys/resource.h>
+#endif
 
 #include <X11/XKBlib.h>
 
@@ -1392,4 +1396,74 @@ void wExitSentinelPath(char *buf, size_t buflen, pid_t pid)
 		snprintf(buf, buflen, "%s/wmaker-exit-%d", runtime, (int)pid);
 	else
 		snprintf(buf, buflen, "/tmp/.wmaker-exit-%d", (int)pid);
+}
+
+#ifdef __linux__
+static Bool running_under_valgrind(void)
+{
+	const char *val;
+
+	val = getenv("VALGRIND_LAUNCHER");
+	if (val && val[0] != '\0')
+		return True;
+
+	val = getenv("LD_PRELOAD");
+	if (val && strstr(val, "vgpreload") != NULL)
+		return True;
+
+	return False;
+}
+#endif
+
+void wMemoryLockUpdate(Bool enable)
+{
+#ifdef __linux__
+	static Bool memory_locked = False;
+	static Bool lock_warned = False;
+	const rlim_t min_memlock = (rlim_t)(64UL * 1024UL * 1024UL);
+	struct rlimit rl;
+	int flags = MCL_CURRENT | MCL_FUTURE;
+	int rc;
+
+	if (!enable) {
+		if (memory_locked) {
+			if (munlockall() == 0)
+				memory_locked = False;
+			else
+				wwarning("could not unlock memory with munlockall(): %s",
+				         strerror(errno));
+		}
+		return;
+	}
+
+	if (memory_locked || running_under_valgrind())
+		return;
+
+	if (getrlimit(RLIMIT_MEMLOCK, &rl) == 0 &&
+	    rl.rlim_cur != RLIM_INFINITY &&
+	    rl.rlim_cur < min_memlock) {
+		if (!lock_warned) {
+			wwarning("skipping LockMemory: RLIMIT_MEMLOCK (%lu bytes) is below %lu bytes",
+			         (unsigned long)rl.rlim_cur, (unsigned long)min_memlock);
+			lock_warned = True;
+		}
+		return;
+	}
+
+#ifdef MCL_ONFAULT
+	rc = mlockall(flags | MCL_ONFAULT);
+	if (rc != 0 && errno == EINVAL)
+		rc = mlockall(flags);
+#else
+	rc = mlockall(flags);
+#endif
+	if (rc == 0) {
+		memory_locked = True;
+	} else if (!lock_warned) {
+		wwarning("could not lock memory with mlockall(): %s", strerror(errno));
+		lock_warned = True;
+	}
+#else
+	(void)enable;
+#endif
 }

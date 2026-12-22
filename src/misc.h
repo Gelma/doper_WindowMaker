@@ -61,4 +61,7 @@ int WMPLGetBool(WMPropList *value);
 /* Path of the "clean exit" sentinel shared by the WM child and its monitor.
  * Both processes must compute the same path, so keep it in one place. */
 void wExitSentinelPath(char *buf, size_t buflen, pid_t pid);
+
+/* Lock or unlock Window Maker pages in RAM (Linux mlockall) to avoid swap-in stalls. */
+void wMemoryLockUpdate(Bool enable);
 #endif
