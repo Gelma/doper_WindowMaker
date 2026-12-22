@@ -236,31 +236,51 @@ int W_LookupString(W_View *view, XKeyPressedEvent *event, char *buffer, int bufl
 	return XLookupString(event, buffer, buflen, keysym, (XComposeStatus *) status);
 }
 
+static Display *cached_keymap_dpy = NULL;
+static KeySym *cached_keymap = NULL;
+static int cached_min_kc = 0;
+static int cached_max_kc = 0;
+static int cached_syms_per_kc = 0;
+
+void W_InvalidateKeymapCache(void)
+{
+	if (cached_keymap) {
+		XFree(cached_keymap);
+		cached_keymap = NULL;
+	}
+	cached_keymap_dpy = NULL;
+	cached_min_kc = 0;
+	cached_max_kc = 0;
+	cached_syms_per_kc = 0;
+}
+
 /*
  * Map a keycode to the corresponding keysym
  * To replace the deprecated X11 function XKeycodeToKeysym
  */
 KeySym W_KeycodeToKeysym(Display *display, KeyCode keycode, int index)
 {
-	static int min_kc = -1;
-	static int max_kc;
-	int num_syms;
-	KeySym *key_syms;
-	KeySym ks;
-
-	XDisplayKeycodes(display, &min_kc, &max_kc);
-	if (keycode < min_kc || keycode > max_kc || index < 0) {
+	if (!display || index < 0)
 		return NoSymbol;
+
+	if (!cached_keymap || cached_keymap_dpy != display) {
+		W_InvalidateKeymapCache();
+		XDisplayKeycodes(display, &cached_min_kc, &cached_max_kc);
+		if (cached_max_kc < cached_min_kc)
+			return NoSymbol;
+		cached_keymap = XGetKeyboardMapping(display, cached_min_kc,
+						    cached_max_kc - cached_min_kc + 1,
+						    &cached_syms_per_kc);
+		if (!cached_keymap || cached_syms_per_kc <= 0) {
+			W_InvalidateKeymapCache();
+			return NoSymbol;
+		}
+		cached_keymap_dpy = display;
 	}
 
-	key_syms = XGetKeyboardMapping(display, keycode, 1, &num_syms);
-	if (index >= num_syms) {
-		XFree(key_syms);
+	if ((int)keycode < cached_min_kc || (int)keycode > cached_max_kc ||
+	    index >= cached_syms_per_kc)
 		return NoSymbol;
-	}
 
-	ks = key_syms[index];
-	XFree(key_syms);
-
-	return ks;
+	return cached_keymap[(size_t)((int)keycode - cached_min_kc) * (size_t)cached_syms_per_kc + (size_t)index];
 }

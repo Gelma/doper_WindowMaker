@@ -195,6 +195,7 @@ int WMHandleEvent(XEvent * event)
 
 	if (event->type == MappingNotify) {
 		XRefreshKeyboardMapping(&event->xmapping);
+		W_InvalidateKeymapCache();
 		return True;
 	}
 

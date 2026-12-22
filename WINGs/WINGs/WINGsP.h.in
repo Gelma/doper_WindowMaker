@@ -499,6 +499,7 @@ int W_LookupString(W_View *view, XKeyPressedEvent *event, char *buffer,
                    int buflen, KeySym *keysym, Status *status);
 
 KeySym W_KeycodeToKeysym(Display *display, KeyCode keycode, int index);
+void W_InvalidateKeymapCache(void);
 
 
 /* ---[ wmisc.c ]--------------------------------------------------------- */

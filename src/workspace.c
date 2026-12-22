@@ -933,6 +933,11 @@ void wWorkspaceMenuUpdate(WScreen * scr, WMenu * menu)
 	long ws;
 	char title[MAX_WORKSPACENAME_WIDTH + 1];
 	WMenuEntry *entry;
+	Bool count_changed = False;
+	Bool rtext_changed = False;
+	int prev_active = -1;
+	int prev_active_count = 0;
+	int new_active = scr->current_workspace + MC_WORKSPACE1;
 
 	if (!menu)
 		return;
@@ -951,50 +956,76 @@ void wWorkspaceMenuUpdate(WScreen * scr, WMenu * menu)
 			i--;
 			ws++;
 		}
+		count_changed = True;
 	} else if (menu->entry_no > scr->workspace_count + MC_WORKSPACE1) {
 		/* removed workspace(s) */
 		for (i = menu->entry_no - 1; i >= scr->workspace_count + MC_WORKSPACE1; i--)
 			wMenuRemoveItem(menu, i);
+		count_changed = True;
 	}
 
 	for (i = 0; i < scr->workspace_count; i++) {
 		WMenuEntry *mentry = menu->entries[i + MC_WORKSPACE1];
-
-		if (mentry->rtext) {
-			wfree(mentry->rtext);
-			mentry->rtext = NULL;
-		}
+		char *new_rtext = NULL;
 
 		/* workspace shortcut labels */
 		if (i / 10 == scr->current_workspace / 10)
-			mentry->rtext = GetShortcutKey(wKeyBindings[WKBD_WORKSPACE1 + (i % 10)]);
-		else
-			mentry->rtext = NULL;
+			new_rtext = GetShortcutKey(wKeyBindings[WKBD_WORKSPACE1 + (i % 10)]);
 
+		if ((mentry->rtext == NULL) != (new_rtext == NULL) ||
+		    (new_rtext && strcmp(mentry->rtext, new_rtext) != 0)) {
+			if (mentry->rtext)
+				wfree(mentry->rtext);
+			mentry->rtext = new_rtext;
+			rtext_changed = True;
+		} else {
+			if (new_rtext)
+				wfree(new_rtext);
+		}
+
+		if (mentry->flags.indicator_on) {
+			prev_active = i + MC_WORKSPACE1;
+			prev_active_count++;
+		}
 		mentry->flags.indicator_on = 0;
 	}
-	menu->entries[scr->current_workspace + MC_WORKSPACE1]->flags.indicator_on = 1;
+	menu->entries[new_active]->flags.indicator_on = 1;
 
 	/* don't let user destroy current workspace */
-	if (scr->current_workspace == scr->workspace_count - 1)
-		wMenuSetEnabled(menu, MC_DESTROY_LAST, False);
-	else
-		wMenuSetEnabled(menu, MC_DESTROY_LAST, True);
+	{
+		int want_destroy = (scr->current_workspace != scr->workspace_count - 1);
+
+		if (MC_DESTROY_LAST < menu->entry_no &&
+		    menu->entries[MC_DESTROY_LAST]->flags.enabled != want_destroy)
+			wMenuSetEnabled(menu, MC_DESTROY_LAST, want_destroy);
+	}
 
 	/* back to last workspace */
-	if (scr->workspace_count && scr->last_workspace != scr->current_workspace)
-		wMenuSetEnabled(menu, MC_LAST_USED, True);
-	else
-		wMenuSetEnabled(menu, MC_LAST_USED, False);
+	{
+		int want_last = (scr->workspace_count && scr->last_workspace != scr->current_workspace);
 
-	if (wMenuRealizeIfMapped(menu)) {
-		int tmp = menu->frame->top_width + 5;
+		if (MC_LAST_USED < menu->entry_no &&
+		    menu->entries[MC_LAST_USED]->flags.enabled != want_last)
+			wMenuSetEnabled(menu, MC_LAST_USED, want_last);
+	}
 
-		/* if menu got unreachable, bring it to a visible place */
-		if (menu->frame_x < tmp - (int)menu->frame->core->width)
-			wMenuMove(menu, tmp - (int)menu->frame->core->width, menu->frame_y, False);
+	if (!menu->flags.realized || count_changed || rtext_changed) {
+		if (wMenuRealizeIfMapped(menu)) {
+			int tmp = menu->frame->top_width + 5;
 
+			/* if menu got unreachable, bring it to a visible place */
+			if (menu->frame_x < tmp - (int)menu->frame->core->width)
+				wMenuMove(menu, tmp - (int)menu->frame->core->width, menu->frame_y, False);
+		}
+	} else if (prev_active_count == 1) {
+		if (prev_active != new_active) {
+			wMenuPaintEntry(menu, prev_active);
+			wMenuPaintEntry(menu, new_active);
+		}
+	} else {
 		wMenuPaint(menu);
+		if (menu->brother)
+			wMenuPaint(menu->brother);
 	}
 }
 

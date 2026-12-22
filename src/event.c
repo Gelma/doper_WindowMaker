@@ -40,6 +40,7 @@
 #ifdef USE_XSHAPE
 # include <X11/extensions/shape.h>
 #endif
+#include <WINGs/WINGsP.h>
 #ifdef USE_DOCK_XDND
 #include "xdnd.h"
 #endif
@@ -283,8 +284,10 @@ void DispatchEvent(XEvent * event)
 		break;
 
 	case MappingNotify:
-		if (event->xmapping.request == MappingKeyboard || event->xmapping.request == MappingModifier)
+		if (event->xmapping.request == MappingKeyboard || event->xmapping.request == MappingModifier) {
 			XRefreshKeyboardMapping(&event->xmapping);
+			W_InvalidateKeymapCache();
+		}
 #ifdef XKB_BUTTON_HINT
 		/* The cached XKB layout list may have changed (setxkbmap). */
 		if (event->xmapping.request == MappingKeyboard)

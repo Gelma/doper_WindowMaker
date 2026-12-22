@@ -1223,6 +1223,7 @@ void WMDestroyScreen(WMScreen *scr)
 	}
 
 	W_CleanUpIM(scr);
+	W_InvalidateKeymapCache();
 
 	for (i = 0; i < (int)wlengthof(pixmaps); i++) {
 		if (pixmaps[i])
