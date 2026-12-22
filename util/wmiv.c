@@ -1727,7 +1727,7 @@ int main(int argc, char **argv)
 	Atom xdnd_version = XDND_VERSION;
 
 #ifdef USE_XPM
-	Pixmap icon_pixmap, icon_shape;
+	Pixmap icon_pixmap = None, icon_shape = None;
 #endif
 
 	class_hints = XAllocClassHint();
