@@ -1,7 +1,7 @@
-cppcheck total 1118
+cppcheck total 1115
 cppcheck error 6
 cppcheck portability 10
-cppcheck style 1100
+cppcheck style 1097
 cppcheck warning 2
 tidy total 427
 tidy bugprone-assignment-in-if-condition 1

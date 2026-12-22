@@ -322,7 +322,7 @@ typedef struct {
 static ShrinkCacheEntry shrink_cache[SHRINK_CACHE_SIZE];
 static int shrink_cache_victim = 0;
 
-static uint32_t shrink_str_hash(WMFont *font, int width, const char *s, size_t len)
+static uint32_t shrink_str_hash(const WMFont *font, int width, const char *s, size_t len)
 {
 	uint32_t h = 2166136261U;
 	uintptr_t fptr = (uintptr_t)font;
@@ -375,17 +375,18 @@ char *ShrinkString(WMFont *font, const char *string, int width)
 	const char *orig_string = string;
 	char *pos;
 	char *text;
-	int p1, p2, t, utf8_safe_pos;
-	int i;
+	int p1, p2, utf8_safe_pos;
 
 	src_len = strlen(string);
 	font_height = WMFontHeight(font);
 	ellipsis_w = WMWidthOfString(font, "...", 3);
 
 	if (src_len > 0 && src_len <= SHRINK_CACHE_MAX_LEN) {
+		int i;
+
 		hash = shrink_str_hash(font, orig_width, orig_string, src_len);
 		for (i = 0; i < SHRINK_CACHE_SIZE; i++) {
-			ShrinkCacheEntry *e = &shrink_cache[i];
+			const ShrinkCacheEntry *e = &shrink_cache[i];
 
 			if (e->src && e->hash == hash && e->font == font &&
 			    e->font_height == font_height && e->ellipsis_w == ellipsis_w &&
@@ -433,6 +434,7 @@ char *ShrinkString(WMFont *font, const char *string, int width)
 		p1 = 0;
 	} else {
 		int rem_w = orig_w - w1;
+		int t;
 
 		p1 = 0;
 		p2 = p;

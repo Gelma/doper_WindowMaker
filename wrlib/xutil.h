@@ -27,6 +27,6 @@ Pixmap R_CreateXImageMappedPixmap(RContext *context, RXImage *ximage);
 
 RXImage *R_AcquireScratchXImage(RContext *context, int depth, unsigned width, unsigned height);
 void R_ReleaseScratchXImage(RContext *context, RXImage *rximage);
-void R_FlushXImageCache(RContext *context);
+void R_FlushXImageCache(const RContext *context);
 
 #endif

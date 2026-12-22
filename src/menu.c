@@ -563,8 +563,8 @@ static void updateTexture(WMenu * menu)
 int wMenuRequiredWidth(WMenu *menu)
 {
 	int i;
-	int width, rwidth, mrwidth, mwidth;
-	int theight, twidth;
+	int mrwidth, mwidth;
+	int twidth;
 	WScreen *scr;
 
 	if (!menu || !menu->frame)
@@ -572,8 +572,9 @@ int wMenuRequiredWidth(WMenu *menu)
 
 	scr = menu->frame->screen_ptr;
 	if (menu->flags.titled && menu->frame->title) {
+		int theight = menu->frame->top_width;
+
 		twidth = WMWidthOfString(scr->menu_title_font, menu->frame->title, strlen(menu->frame->title));
-		theight = menu->frame->top_width;
 		twidth += theight + (wPreferences.new_style == TS_NEW ? 16 : 8);
 	} else {
 		twidth = 0;
@@ -582,7 +583,8 @@ int wMenuRequiredWidth(WMenu *menu)
 	mrwidth = 0;
 	mwidth = 0;
 	for (i = 0; i < menu->entry_no; i++) {
-		char *text;
+		const char *text;
+		int width, rwidth;
 
 		/* search widest text */
 		text = menu->entries[i]->text;

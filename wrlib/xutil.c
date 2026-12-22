@@ -309,13 +309,13 @@ RPutXImage(RContext * context, Drawable d, GC gc, RXImage * ximage, int src_x,
 
 typedef struct {
 	RContext *context;
-	int depth;
-	unsigned width;
-	unsigned height;
 	size_t bytes;
 	RXImage *ximg;
 	unsigned long last_serial;
 	unsigned long last_used;
+	int depth;
+	unsigned width;
+	unsigned height;
 	int in_use;
 } ScratchXImageSlot;
 
@@ -335,7 +335,7 @@ static void evict_scratch_slot(int idx)
 		scratch_pool_bytes -= slot->bytes;
 	else
 		scratch_pool_bytes = 0;
-	memset(slot, 0, sizeof(*slot));
+	*slot = (ScratchXImageSlot){0};
 }
 
 RXImage *R_AcquireScratchXImage(RContext *context, int depth, unsigned width, unsigned height)
@@ -347,10 +347,10 @@ RXImage *R_AcquireScratchXImage(RContext *context, int depth, unsigned width, un
 	size_t idle_area = 0, busy_area = 0;
 	RXImage *ximg;
 
-	if (!context)
+	if (!context || width == 0 || height == 0)
 		return NULL;
 
-	if (width == 0 || height == 0 || !context->attribs->use_shared_memory)
+	if (!context->attribs->use_shared_memory)
 		return RCreateXImage(context, depth, width, height);
 
 	cap_w = (width <= UINT_MAX - 63U) ? ((width + 63U) & ~63U) : width;
@@ -366,7 +366,7 @@ RXImage *R_AcquireScratchXImage(RContext *context, int depth, unsigned width, un
 	processed = LastKnownRequestProcessed(context->dpy);
 
 	for (i = 0; i < SCRATCH_CACHE_SLOTS; i++) {
-		ScratchXImageSlot *s = &scratch_pool[i];
+		const ScratchXImageSlot *s = &scratch_pool[i];
 
 		if (!s->ximg) {
 			if (empty_idx < 0)
@@ -499,7 +499,7 @@ void R_ReleaseScratchXImage(RContext *context, RXImage *rximage)
 	RDestroyXImage(context, rximage);
 }
 
-void R_FlushXImageCache(RContext *context)
+void R_FlushXImageCache(const RContext *context)
 {
 	int i;
 
@@ -534,7 +534,7 @@ void R_ReleaseScratchXImage(RContext *context, RXImage *rximage)
 		RDestroyXImage(context, rximage);
 }
 
-void R_FlushXImageCache(RContext *context)
+void R_FlushXImageCache(const RContext *context)
 {
 	(void)context;
 }
