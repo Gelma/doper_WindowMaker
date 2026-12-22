@@ -2133,6 +2133,33 @@ static-analysis commits:
   - `tools/codeql_analysis.sh`: 401 total (13 error, 138 warning, 250 recommendation) — 0 new findings, CSV/SARIF updated in `QLCodeAnalysis/`.
   - Functional Xvfb verification (`/tmp/wm_wheeltest/run.sh`, private `Xvfb :91`, isolated `$HOME`, real `src/.libs/wmaker --for-real`, minimal Xlib client logging `ButtonPress`, plus a passive-grab probe): 21/21 checks passed — baseline `ResizeIncrement=10, DisableWheelResize=NO` resizes width/height by 10 and swallows the wheel; live `wdwrite` switch to `YES` (inotify reload) removes the `Ctrl`/`Mod+Ctrl` wheel grabs (probe sees `FREE`, `Mod+Button4` still grabbed), leaves sizes unchanged and replays all wheel events to the client (states `0x4`/`0x8`); titlebar wheels do not resize; switching back to `NO` reinstalls the grabs and resizes again; `ResizeIncrement=0` drops the `Ctrl` grabs and replays, then back to `10` restores them. Note: two `wdwrite` calls in the same second can be merged by the pre-existing second-resolution `st_mtime` check in `wDefaultsCheckDomains`.
 
+## 175. Perf-Driven Runtime Optimizations (2026-12-22)
+
+- **Context**: A `wmaker --for-real`-only `perf` profile (`/tmp/wmaker_perf_report.txt`, 0 lost samples, full DWARF callgraphs) identified five concrete runtime hotspots:
+  - `handlePropertyNotify` → `wNETWMCheckClientHintChange` → `UpdateSwitchMenu` (`22.30%`) → `wMenuRealizeIfMapped` (`16.31%`), totaling **27.44%** of `wmaker` CPU (dominated by `wFrameWindowPaint` / `remakeTexture` / `RConvertImage` `9.50%`, `ShrinkString` `4.86%`, and duplicate `wMenuPaint`).
+  - `RConvertImage` (**18.48%** Children, **2.00%** Self): dominated by per-call SysV SHM creation/teardown (`shmget`/`shmat`/`shmdt`/`shmctl`), `shmem` page faults, and 2–3 synchronous `XSync` round-trips inside `RCreateXImage`/`RDestroyXImage`.
+  - `handleKeyPress` → `wWorkspaceForceChange` (**10.44%**): overlay `showWorkspaceName` (`5.42%`), `wSetFocusTo` icon highlight updates (`3.17%`), and `wWorkspaceMenuUpdate` → `GetShortcutKey` → `W_KeycodeToKeysym` → `XGetKeyboardMapping` synchronous `_XReply` (`0.75%`).
+  - `WIcon` focus highlight toggles (`wApplicationActivate` / `wApplicationDeactivate` → `wIconSetHighlited` → `update_icon_pixmap` → `RConvertImage`): **~3.03%** of total `wmaker` CPU.
+- **Commits**:
+  - `1cdd16d3` — `wrlib/xutil.h`, `wrlib/xutil.c`, `wrlib/convert.c`, `wrlib/context.c`: Added an internal reusable MIT-SHM scratch `RXImage` pool (`R_AcquireScratchXImage` / `R_ReleaseScratchXImage` / `R_FlushXImageCache`, 8 slots, 4 MiB/slot, 8 MiB total cap, rounded-up bucket dimensions, `LastKnownRequestProcessed()` idle reuse with 0 `XSync`, single-`XSync` busy fallback, LRU eviction, flushed in `RDestroyContext()`). Added `XFlush()` after `XFreePixmap()` in the `use_shared_pixmap` path. Public `wrlib` ABI unchanged.
+  - `efc4523b` — `src/framewin.c`, `src/menu.h`, `src/menu.c`: Gated `need_texture_remake` in `wFrameWindowUpdateBorders()` on `top_width_changed` and in `updateTitlebar()` on titlebar width/height change; short-circuited no-op `dontMove` `reconfigure()` calls; extracted `wMenuRequiredWidth()` and `wMenuPaintEntry()` so `wMenuRealize()` skips border updates, resizes, and frame repaints when geometry is unchanged.
+  - `e401c09e` — `src/switchmenu.c`, `src/misc.h`, `src/misc.c`, `src/main.c`: Fast-pathed `UpdateSwitchMenu()` for unchanged `ACTION_CHANGE` title/rtext and `ACTION_CHANGE_STATE` indicators, used single-row `wMenuPaintEntry()` when menu width is unchanged, and dropped the redundant second `wMenuPaint()` after `wMenuRealizeIfMapped()`. Added a 16-entry `ShrinkString()` cache for truncated strings (`<= 512` bytes, freed via `wFreeShrinkStringCache()` in `Exit()`), short-circuited `width <= 0`, and seeded the binary search proportionally.
+  - `b628c465` — `WINGs/WINGs/WINGsP.h.in`, `WINGs/winputmethod.c`, `WINGs/wevent.c`, `WINGs/widgets.c`, `src/event.c`, `src/xdnd.h`, `src/workspace.c`: Cached the full display keyboard mapping inside `W_KeycodeToKeysym()` (invalidated via `W_InvalidateKeymapCache()` on `MappingNotify` and `WMDestroyScreen()`), guarded `XDND_VERSION` in `src/xdnd.h` for clean `<WINGs/WINGsP.h>` inclusion in `src/event.c`, and fast-pathed `wWorkspaceMenuUpdate()` to skip full menu realizes when workspace count and shortcut labels are unchanged (and dropped its redundant `wMenuPaint()`).
+  - `8edac1dc` — `src/icon.h`, `src/icon.c`: Added a dual-state `WIcon` pixmap cache (`cached_pixmap`, `cached_pixmap_valid`, `cached_highlighted`, `cached_shadowed`) so `wIconSetHighlited()` swaps pixmaps across focus changes instead of re-running `RConvertImage()`, invalidating on destruction, `unset_icon_image()`, and full `update_icon_pixmap()` rebuilds.
+  - `92725cac` — `wrlib/xutil.h`, `wrlib/xutil.c`, `src/misc.c`, `src/menu.c`, `tools/static-analysis.txt`: Reordered `ScratchXImageSlot` fields to 0 padding bytes, replaced `memset` with compound-literal zeroing, guarded `width == 0 || height == 0` in `R_AcquireScratchXImage()`, and tightened `const`/scope qualifiers. Re-baselined `tools/static-analysis.txt` (`cppcheck` 1118 → 1115, style 1100 → 1097; `clang-tidy` 427 unchanged).
+- **Verification**:
+  - `make -j$(nproc)`: 0 errors, 0 warnings.
+  - `make check`: 4/4 PASS (`wrlib_blend_test`, `wrlib_xpm_test`, `wings_bag_test`, `exit_test.sh`).
+  - `EXIT_TEST_ARGS=--valgrind make exit-test`: all exit tests passed (`SIGTERM` exit 0, `SIGUSR1` restart, `SIGUSR2` reload/telemetry, Valgrind clean shutdown).
+  - Isolated `Xvfb :93` pixel & functional tests: `test_xshm` (20 sizes including `use_shared_pixmap=1` and `RConvertImageMask`) passed direct and under Valgrind (`fail=0`, `x_errors=0`, `definitely lost: 0`, `ERROR SUMMARY: 0`). Full `src/.libs/wmaker --for-real` run under Valgrind with `LD_LIBRARY_PATH` pointing to `WINGs/.libs:wrlib/.libs` (rapid `_NET_WM_NAME` bursts with short/duplicate/long UTF-8 titles, F12 Switch Menu, focus toggles, workspace switches) exited `0` with 0 X errors, 0 invalid memory accesses, and 0 leaks from the new caches (only pre-existing startup/fontconfig records).
+  - `tools/static-analysis.sh check`: `cppcheck` 1115 (style 1097, down from 1118/1100), `clang-tidy` 427 (0 regressions), `gcc -fanalyzer` 0 regressions.
+  - `tools/codeql_analysis.sh`: 401 total (13 error / 138 warning / 250 recommendation), exact match with baseline (`Removed: {}`, `Added: {}` across every `(rule, severity, file)` tuple); `QLCodeAnalysis/` refreshed.
+  - Note: `/opt/wmaker` was intentionally not overwritten (outside workspace; `make install` / `build_and_install.sh` left to the user).
+
+
+
+
+
 
 
 
