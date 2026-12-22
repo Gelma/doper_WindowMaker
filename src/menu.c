@@ -560,37 +560,25 @@ static void updateTexture(WMenu * menu)
 	}
 }
 
-void wMenuRealize(WMenu * menu)
+int wMenuRequiredWidth(WMenu *menu)
 {
 	int i;
 	int width, rwidth, mrwidth, mwidth;
-	int theight, twidth, eheight;
-	WScreen *scr = menu->frame->screen_ptr;
-	static int brother_done = 0;
-	int flags;
+	int theight, twidth;
+	WScreen *scr;
 
-	if (!brother_done) {
-		brother_done = 1;
-		wMenuRealize(menu->brother);
-		brother_done = 0;
-	}
+	if (!menu || !menu->frame)
+		return 0;
 
-	flags = WFF_SINGLE_STATE | WFF_BORDER;
-	if (menu->flags.titled)
-		flags |= WFF_TITLEBAR | WFF_RIGHT_BUTTON;
-
-	wFrameWindowUpdateBorders(menu->frame, flags);
-
-	if (menu->flags.titled) {
+	scr = menu->frame->screen_ptr;
+	if (menu->flags.titled && menu->frame->title) {
 		twidth = WMWidthOfString(scr->menu_title_font, menu->frame->title, strlen(menu->frame->title));
 		theight = menu->frame->top_width;
 		twidth += theight + (wPreferences.new_style == TS_NEW ? 16 : 8);
 	} else {
 		twidth = 0;
-		theight = 0;
 	}
-	eheight = WMFontHeight(scr->menu_entry_font) + 6 + wPreferences.menu_text_clearance * 2;
-	menu->entry_height = eheight;
+
 	mrwidth = 0;
 	mwidth = 0;
 	for (i = 0; i < menu->entry_no; i++) {
@@ -629,10 +617,51 @@ void wMenuRealize(WMenu * menu)
 	if (mwidth < twidth)
 		mwidth = twidth;
 
-	wCoreConfigure(menu->menu, 0, theight, mwidth, menu->entry_no * eheight - 1);
+	return mwidth;
+}
 
-	wFrameWindowResize(menu->frame, mwidth, menu->entry_no * eheight - 1
-			   + menu->frame->top_width + menu->frame->bottom_width);
+void wMenuRealize(WMenu * menu)
+{
+	int mwidth, mheight;
+	int theight, eheight;
+	int was_realized, old_w, old_h, old_top, resized;
+	WScreen *scr = menu->frame->screen_ptr;
+	static int brother_done = 0;
+	int flags;
+
+	if (!brother_done) {
+		brother_done = 1;
+		wMenuRealize(menu->brother);
+		brother_done = 0;
+	}
+
+	was_realized = menu->flags.realized;
+	old_w = menu->menu->width;
+	old_h = menu->menu->height;
+	old_top = menu->frame->top_width;
+
+	flags = WFF_SINGLE_STATE | WFF_BORDER;
+	if (menu->flags.titled)
+		flags |= WFF_TITLEBAR | WFF_RIGHT_BUTTON;
+
+	if (!was_realized || ((menu->frame->titlebar != NULL) != (menu->flags.titled != 0)))
+		wFrameWindowUpdateBorders(menu->frame, flags);
+
+	theight = menu->flags.titled ? menu->frame->top_width : 0;
+	eheight = WMFontHeight(scr->menu_entry_font) + 6 + wPreferences.menu_text_clearance * 2;
+	menu->entry_height = eheight;
+
+	mwidth = wMenuRequiredWidth(menu);
+	mheight = menu->entry_no * eheight - 1;
+	resized = (!was_realized || old_w != mwidth || old_h != mheight ||
+		   old_top != menu->frame->top_width);
+
+	if (resized) {
+		wCoreConfigure(menu->menu, 0, theight, mwidth, mheight);
+
+		wFrameWindowResize(menu->frame, mwidth, mheight
+				   + menu->frame->top_width + menu->frame->bottom_width);
+	}
 
 	updateTexture(menu);
 
@@ -640,12 +669,18 @@ void wMenuRealize(WMenu * menu)
 
 	if (menu->flags.mapped) {
 		wMenuPaint(menu);
-		if (menu->flags.titled)
+		if (menu->flags.titled &&
+		    (resized || menu->frame->flags.need_texture_remake ||
+		     menu->frame->flags.need_texture_change ||
+		     menu->frame->flags.texture_remake_mask != 0))
 			wFrameWindowPaint(menu->frame);
 	}
 	if (menu->brother->flags.mapped) {
 		wMenuPaint(menu->brother);
-		if (menu->brother->flags.titled)
+		if (menu->brother->flags.titled &&
+		    (resized || menu->brother->frame->flags.need_texture_remake ||
+		     menu->brother->frame->flags.need_texture_change ||
+		     menu->brother->frame->flags.texture_remake_mask != 0))
 			wFrameWindowPaint(menu->brother->frame);
 	}
 }
@@ -1385,6 +1420,17 @@ void wMenuPaint(WMenu * menu)
 	for (i = 0; i < menu->entry_no; i++) {
 		paintEntry(menu, i, i == menu->selected_entry);
 	}
+}
+
+void wMenuPaintEntry(WMenu *menu, int index)
+{
+	if (!menu || index < 0 || index >= menu->entry_no)
+		return;
+
+	if (menu->flags.mapped && menu->flags.realized)
+		paintEntry(menu, index, index == menu->selected_entry);
+	if (menu->brother && menu->brother->flags.mapped && menu->brother->flags.realized)
+		paintEntry(menu->brother, index, index == menu->brother->selected_entry);
 }
 
 void wMenuSetEnabled(WMenu * menu, int index, int enable)

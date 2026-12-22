@@ -120,6 +120,8 @@ typedef struct WMenu {
 
 
 void wMenuPaint(WMenu *menu);
+void wMenuPaintEntry(WMenu *menu, int index);
+int wMenuRequiredWidth(WMenu *menu);
 void wMenuDestroy(WMenu *menu, int recurse);
 void wMenuRealize(WMenu *menu);
 Bool wMenuRealizeIfMapped(WMenu *menu);

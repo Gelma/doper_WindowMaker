@@ -178,7 +178,6 @@ void wFrameWindowUpdateBorders(WFrameWindow * fwin, int flags)
 
 			fwin->top_width = theight;
 
-			fwin->flags.need_texture_remake = 1;
 			/* wFrameWindowPaint()'s cache hit compares the titlebar
 			 * width and the title text, but not the height or the strip
 			 * placement, so it cannot notice a top_width change on its
@@ -186,8 +185,10 @@ void wFrameWindowUpdateBorders(WFrameWindow * fwin, int flags)
 			 * cache stays effective when wWindowConfigureBorders() runs
 			 * for non-geometry reasons (and if it ever reaches the focus
 			 * path). */
-			if (top_width_changed)
+			if (top_width_changed) {
+				fwin->flags.need_texture_remake = 1;
 				freeTitleStrip(fwin);
+			}
 
 			if (wPreferences.new_style == TS_NEW) {
 				if (fwin->left_button)
@@ -628,7 +629,7 @@ static void updateTitlebar(WFrameWindow * fwin)
 			w -= fwin->right_button->width;
 	}
 
-	if (wPreferences.new_style == TS_NEW || fwin->titlebar->width != w)
+	if (fwin->titlebar->width != w || fwin->titlebar->height != theight)
 		fwin->flags.need_texture_remake = 1;
 
 	wCoreConfigure(fwin->titlebar, x, 0, w, theight);
@@ -1264,6 +1265,9 @@ static void reconfigure(WFrameWindow * fwin, int x, int y, int width, int height
 {
 	int k = (wPreferences.new_style == TS_NEW ? 4 : 3);
 	int resizedHorizontally = 0;
+
+	if (dontMove && fwin->core->width == width && fwin->core->height == height)
+		return;
 
 	if (dontMove)
 		XResizeWindow(dpy, fwin->core->window, width, height);
