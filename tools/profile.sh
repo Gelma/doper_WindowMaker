@@ -290,14 +290,14 @@ cmd_perf() {
 
 	start_load
 	note "perf stat on pid $pid for ${seconds}s"
-	"$perf" stat -p "$pid" \
+	"$perf" stat --no-inherit -p "$pid" \
 		-e cycles,instructions,branches,branch-misses,cache-references,cache-misses,page-faults,context-switches \
 		-- sleep "$seconds" 2>&1 | tee "$OUTDIR/perf-stat.txt"
 	stop_load
 
 	start_load
 	note "perf record on pid $pid for ${seconds}s"
-	"$perf" record -e cycles:u -F 199 -g -p "$pid" -o "$OUTDIR/perf.data" -- sleep "$seconds" \
+	"$perf" record -e cycles:u -F 199 --no-inherit -g -p "$pid" -o "$OUTDIR/perf.data" -- sleep "$seconds" \
 		>"$OUTDIR/perf-record.txt" 2>&1 || die "perf record failed (see $OUTDIR/perf-record.txt)"
 	stop_load
 

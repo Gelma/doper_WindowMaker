@@ -19,8 +19,9 @@
   #### 1. Avviare la profilazione in background
 
   Per iniziare a registrare la sessione in corso:
-    # Trova il PID di Window Maker e avvia perf a 49Hz con callgraph
-    /usr/lib/linux-tools-6.8.0-57/perf record -F 49 -p "$(pidof -s wmaker)" --call-graph fp -o ~/wmaker_perf.data &
+    # Trova il PID di Window Maker e avvia perf a 99Hz con callgraph (--no-inherit per evitare app figlie)
+    PID="$(pgrep -f '/opt/wmaker/bin/wmaker --for-real')"
+    /usr/lib/linux-tools-7.4.0-rc7-gelma-uksm+/perf record -F 99 --no-inherit -p "$PID" --call-graph dwarf -o /tmp/wmaker_perf.data &
 
   (Puoi lasciarlo attivo per ore o giorni mentre usi normalmente il computer).
 
