@@ -58,6 +58,20 @@
 #define DBUS_PROPS_IFACE         "org.freedesktop.DBus.Properties"
 #define DBUS_INTROSPECT_IFACE    "org.freedesktop.DBus.Introspectable"
 
+typedef enum {
+	SNI_ICON_NONE = 0,
+	SNI_ICON_PIXMAP,
+	SNI_ICON_NAME
+} SNIIconKind;
+
+typedef struct SNIPixmapRef {
+	const unsigned char *bytes;
+	uint64_t hash;
+	int w;
+	int h;
+	int has_pixmap;
+} SNIPixmapRef;
+
 typedef struct SNIItem {
 	char *service_name;
 	char *sender_unique;
@@ -74,12 +88,19 @@ typedef struct SNIItem {
 	char *balloon_text;
 	char *resolved_icon_name;
 	char *resolved_icon_path;
+	char *applied_icon_name;
+	char *applied_theme_path;
 	char *menu_path;
 	WMenu *menu;
 	WAppIcon *aicon;
 	DBusPendingCall *pending;
 	DBusPendingCall *layout_pending;
 	struct SNIItem *next;
+	uint64_t applied_pixmap_hash;
+	SNIIconKind applied_icon_kind;
+	int applied_icon_size;
+	int applied_pixmap_w;
+	int applied_pixmap_h;
 } SNIItem;
 
 typedef struct SNIHostState {
@@ -246,22 +267,49 @@ static RImage *sni_scale_for_dock(RImage *img)
 	return img;
 }
 
+static uint64_t sni_hash_pixmap(const unsigned char *bytes, size_t len)
+{
+	uint64_t hash = UINT64_C(14695981039346656037);
+	size_t i;
+
+	for (i = 0; i < len; i++) {
+		hash ^= (uint64_t)bytes[i];
+		hash *= UINT64_C(1099511628211);
+	}
+
+	return hash;
+}
+
+static Bool sni_str_eq_opt(const char *a, const char *b)
+{
+	if (a == b)
+		return True;
+	if (!a || !b)
+		return False;
+	return strcmp(a, b) == 0;
+}
+
 /*
- * Parse SNI IconPixmap signature a(iiay):
+ * Scan SNI IconPixmap signature a(iiay) without allocating or decoding:
  * Array of structs (int32 width, int32 height, array<byte> argb32_be).
+ * The returned byte pointer borrows from the owning DBusMessage.
  */
-static RImage *sni_extract_icon_pixmap(DBusMessageIter *array_iter)
+static void sni_select_icon_pixmap(DBusMessageIter *array_iter, SNIPixmapRef *out)
 {
 	DBusMessageIter elem_iter;
 	int target_size = wPreferences.icon_size - 4;
 	int best_w = 0, best_h = 0;
 	const unsigned char *best_bytes = NULL;
 	int best_score = 1000000;
-	RImage *img;
-	int i, total_pixels;
+
+	out->bytes = NULL;
+	out->hash = 0;
+	out->w = 0;
+	out->h = 0;
+	out->has_pixmap = 0;
 
 	if (dbus_message_iter_get_arg_type(array_iter) != DBUS_TYPE_ARRAY)
-		return NULL;
+		return;
 
 	dbus_message_iter_recurse(array_iter, &elem_iter);
 	while (dbus_message_iter_get_arg_type(&elem_iter) == DBUS_TYPE_STRUCT) {
@@ -288,7 +336,8 @@ static RImage *sni_extract_icon_pixmap(DBusMessageIter *array_iter)
 		dbus_message_iter_recurse(&struct_iter, &byte_iter);
 		dbus_message_iter_get_fixed_array(&byte_iter, &bytes, &n_bytes);
 
-		if (w > 0 && h > 0 && w <= 512 && h <= 512 && bytes != NULL && n_bytes >= w * h * 4) {
+		if (w > 0 && h > 0 && w <= 512 && h <= 512 && bytes != NULL && n_bytes > 0 &&
+		    (size_t)n_bytes >= (size_t)w * (size_t)h * 4U) {
 			int diff = abs((int)w - target_size);
 			/* Prefer icons >= 24px over tiny 16px icons */
 			if (w < 24)
@@ -306,23 +355,39 @@ next_elem:
 	}
 
 	if (!best_bytes || best_w <= 0 || best_h <= 0)
+		return;
+
+	out->bytes = best_bytes;
+	out->w = best_w;
+	out->h = best_h;
+	out->hash = sni_hash_pixmap(best_bytes, (size_t)best_w * (size_t)best_h * 4U);
+	out->has_pixmap = 1;
+}
+
+static RImage *sni_build_icon_pixmap(const SNIPixmapRef *ref)
+{
+	RImage *img;
+	size_t i, total_pixels;
+
+	if (!ref || !ref->has_pixmap || !ref->bytes || ref->w <= 0 || ref->h <= 0)
 		return NULL;
 
-	img = RCreateImage(best_w, best_h, True);
+	img = RCreateImage(ref->w, ref->h, True);
 	if (!img)
 		return NULL;
 
-	total_pixels = best_w * best_h;
+	total_pixels = (size_t)ref->w * (size_t)ref->h;
 	for (i = 0; i < total_pixels; i++) {
-		unsigned char a = best_bytes[i * 4 + 0];
-		unsigned char r = best_bytes[i * 4 + 1];
-		unsigned char g = best_bytes[i * 4 + 2];
-		unsigned char b = best_bytes[i * 4 + 3];
+		size_t off = i * 4U;
+		unsigned char a = ref->bytes[off + 0];
+		unsigned char r = ref->bytes[off + 1];
+		unsigned char g = ref->bytes[off + 2];
+		unsigned char b = ref->bytes[off + 3];
 
-		img->data[i * 4 + 0] = r;
-		img->data[i * 4 + 1] = g;
-		img->data[i * 4 + 2] = b;
-		img->data[i * 4 + 3] = a;
+		img->data[off + 0] = r;
+		img->data[off + 1] = g;
+		img->data[off + 2] = b;
+		img->data[off + 3] = a;
 	}
 
 	return sni_scale_for_dock(img);
@@ -487,10 +552,15 @@ static void sni_on_get_all_reply(DBusPendingCall *pending, void *user_data)
 	SNIItem *item = (SNIItem *)user_data;
 	DBusMessage *reply;
 	DBusMessageIter root_iter, dict_iter;
-	RImage *icon_pixmap_img = NULL;
-	RImage *attn_pixmap_img = NULL;
+	SNIPixmapRef icon_pix = { NULL, 0, 0, 0, 0 };
+	SNIPixmapRef attn_pix = { NULL, 0, 0, 0, 0 };
 	RImage *final_img = NULL;
+	SNIIconKind chosen_kind = SNI_ICON_NONE;
+	const SNIPixmapRef *chosen_pix = NULL;
+	const char *chosen_name = NULL;
 	int needs_attention = 0;
+	int has_rendered_icon;
+	int cur_icon_size;
 
 	if (item->pending == pending) {
 		dbus_pending_call_unref(item->pending);
@@ -562,66 +632,138 @@ static void sni_on_get_all_reply(DBusPendingCall *pending, void *user_data)
 		} else if (strcmp(key, "ToolTip") == 0) {
 			sni_parse_tooltip(item, &var_iter);
 		} else if (strcmp(key, "IconPixmap") == 0 && vtype == DBUS_TYPE_ARRAY) {
-			if (icon_pixmap_img)
-				RReleaseImage(icon_pixmap_img);
-			icon_pixmap_img = sni_extract_icon_pixmap(&var_iter);
+			sni_select_icon_pixmap(&var_iter, &icon_pix);
 		} else if (strcmp(key, "AttentionIconPixmap") == 0 && vtype == DBUS_TYPE_ARRAY) {
-			if (attn_pixmap_img)
-				RReleaseImage(attn_pixmap_img);
-			attn_pixmap_img = sni_extract_icon_pixmap(&var_iter);
+			sni_select_icon_pixmap(&var_iter, &attn_pix);
 		}
 
 next_entry:
 		dbus_message_iter_next(&dict_iter);
 	}
 
-	dbus_message_unref(reply);
-
 	sni_update_balloon_text(item);
 
 	if (!item->aicon || !sni_state || !sni_state->scr) {
-		if (icon_pixmap_img)
-			RReleaseImage(icon_pixmap_img);
-		if (attn_pixmap_img)
-			RReleaseImage(attn_pixmap_img);
+		dbus_message_unref(reply);
 		return;
 	}
 
-	if (item->id && item->id[0] != '\0') {
+	if (item->id && item->id[0] != '\0' &&
+	    (!item->aicon->wm_instance || strcmp(item->aicon->wm_instance, item->id) != 0)) {
 		if (item->aicon->wm_instance)
 			wfree(item->aicon->wm_instance);
 		item->aicon->wm_instance = wstrdup(item->id);
 	}
 
 	needs_attention = (item->status && strcasecmp(item->status, "NeedsAttention") == 0);
+	has_rendered_icon = (item->aicon->icon->file_image != NULL &&
+	                     item->aicon->icon->pixmap != None);
+	cur_icon_size = wPreferences.icon_size;
 
+	/* Keep reply alive until after selection, fallback resolution, and decode. */
 	if (needs_attention) {
-		if (attn_pixmap_img) {
-			final_img = attn_pixmap_img;
-			attn_pixmap_img = NULL;
+		if (attn_pix.has_pixmap) {
+			if (has_rendered_icon &&
+			    item->applied_icon_kind == SNI_ICON_PIXMAP &&
+			    item->applied_icon_size == cur_icon_size &&
+			    item->applied_pixmap_w == attn_pix.w &&
+			    item->applied_pixmap_h == attn_pix.h &&
+			    item->applied_pixmap_hash == attn_pix.hash) {
+				dbus_message_unref(reply);
+				return;
+			}
+			final_img = sni_build_icon_pixmap(&attn_pix);
+			if (final_img) {
+				chosen_kind = SNI_ICON_PIXMAP;
+				chosen_pix = &attn_pix;
+			}
 		} else if (item->attention_icon_name) {
-			final_img = sni_resolve_icon_name(item, sni_state->scr, item->attention_icon_name, item->icon_theme_path);
+			if (has_rendered_icon &&
+			    item->applied_icon_kind == SNI_ICON_NAME &&
+			    item->applied_icon_size == cur_icon_size &&
+			    sni_str_eq_opt(item->applied_icon_name, item->attention_icon_name) &&
+			    sni_str_eq_opt(item->applied_theme_path, item->icon_theme_path)) {
+				dbus_message_unref(reply);
+				return;
+			}
+			final_img = sni_resolve_icon_name(item, sni_state->scr,
+			                                  item->attention_icon_name,
+			                                  item->icon_theme_path);
+			if (final_img) {
+				chosen_kind = SNI_ICON_NAME;
+				chosen_name = item->attention_icon_name;
+			}
 		}
 	}
 
 	if (!final_img) {
-		if (icon_pixmap_img) {
-			final_img = icon_pixmap_img;
-			icon_pixmap_img = NULL;
+		if (icon_pix.has_pixmap) {
+			if (has_rendered_icon &&
+			    item->applied_icon_kind == SNI_ICON_PIXMAP &&
+			    item->applied_icon_size == cur_icon_size &&
+			    item->applied_pixmap_w == icon_pix.w &&
+			    item->applied_pixmap_h == icon_pix.h &&
+			    item->applied_pixmap_hash == icon_pix.hash) {
+				dbus_message_unref(reply);
+				return;
+			}
+			final_img = sni_build_icon_pixmap(&icon_pix);
+			if (final_img) {
+				chosen_kind = SNI_ICON_PIXMAP;
+				chosen_pix = &icon_pix;
+			}
 		} else if (item->icon_name) {
-			final_img = sni_resolve_icon_name(item, sni_state->scr, item->icon_name, item->icon_theme_path);
+			if (has_rendered_icon &&
+			    item->applied_icon_kind == SNI_ICON_NAME &&
+			    item->applied_icon_size == cur_icon_size &&
+			    sni_str_eq_opt(item->applied_icon_name, item->icon_name) &&
+			    sni_str_eq_opt(item->applied_theme_path, item->icon_theme_path)) {
+				dbus_message_unref(reply);
+				return;
+			}
+			final_img = sni_resolve_icon_name(item, sni_state->scr,
+			                                  item->icon_name,
+			                                  item->icon_theme_path);
+			if (final_img) {
+				chosen_kind = SNI_ICON_NAME;
+				chosen_name = item->icon_name;
+			}
 		}
 	}
 
-	if (icon_pixmap_img)
-		RReleaseImage(icon_pixmap_img);
-	if (attn_pixmap_img)
-		RReleaseImage(attn_pixmap_img);
+	dbus_message_unref(reply);
 
 	if (final_img) {
+		item->applied_icon_kind = chosen_kind;
+		item->applied_icon_size = cur_icon_size;
+		if (chosen_kind == SNI_ICON_PIXMAP && chosen_pix) {
+			item->applied_pixmap_w = chosen_pix->w;
+			item->applied_pixmap_h = chosen_pix->h;
+			item->applied_pixmap_hash = chosen_pix->hash;
+			sni_replace_str(&item->applied_icon_name, NULL);
+			sni_replace_str(&item->applied_theme_path, NULL);
+		} else {
+			item->applied_pixmap_w = 0;
+			item->applied_pixmap_h = 0;
+			item->applied_pixmap_hash = 0;
+			sni_replace_str(&item->applied_icon_name, chosen_name);
+			sni_replace_str(&item->applied_theme_path, item->icon_theme_path);
+		}
 		set_icon_image_from_image(item->aicon->icon, final_img);
 		update_icon_pixmap(item->aicon->icon);
 	} else {
+		if (item->applied_icon_kind == SNI_ICON_NONE &&
+		    item->applied_icon_size == cur_icon_size &&
+		    item->aicon->icon->pixmap != None)
+			return;
+
+		item->applied_icon_kind = SNI_ICON_NONE;
+		item->applied_icon_size = cur_icon_size;
+		item->applied_pixmap_w = 0;
+		item->applied_pixmap_h = 0;
+		item->applied_pixmap_hash = 0;
+		sni_replace_str(&item->applied_icon_name, NULL);
+		sni_replace_str(&item->applied_theme_path, NULL);
 		wIconUpdate(item->aicon->icon);
 	}
 
@@ -754,6 +896,10 @@ static void sni_free_item(SNIItem *item, Bool detach_dock)
 		wfree(item->resolved_icon_name);
 	if (item->resolved_icon_path)
 		wfree(item->resolved_icon_path);
+	if (item->applied_icon_name)
+		wfree(item->applied_icon_name);
+	if (item->applied_theme_path)
+		wfree(item->applied_theme_path);
 	if (item->menu_path)
 		wfree(item->menu_path);
 	if (item->menu)
